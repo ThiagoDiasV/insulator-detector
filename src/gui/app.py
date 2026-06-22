@@ -375,14 +375,18 @@ def _judge_component(cls, xy, img, W, H):
     if cls != "glass insulator":
         return JUDGES.judge(cls, img.crop(tuple(_pad_box(xy, W, H, _BASE_PAD))))
     bw, bh = xy[2] - xy[0], xy[3] - xy[1]
-    if max(bw, bh) >= _TILE_MIN:   # LONG in px (tile even a thin string) -> ZOOM: small margin + tiling
+    # V-string / balanced bbox (BOTH dims large) -> tile: a localized missing-CAP shows up in a tile,
+    # and judging the whole V-string at once FALSE-ALARMS (its geometry is out of the training distn).
+    if min(bw, bh) >= _TILE_MIN:
         crop = img.crop(tuple(_pad_box(xy, W, H, _ZOOM_PAD)))
         verdicts = [JUDGES.judge(cls, t) for t in _tiles(crop)]
         verdicts.append(JUDGES.judge(cls, crop))
         return max(verdicts, key=_p_defect)   # most-defective tile wins (recall-favoring)
-    # small: training scale (fills reasonably) -> BASE (margin 0.2); tiny/distant -> small margin
-    pad = _BASE_PAD if (bw * bh) / float(max(W * H, 1)) >= _FRAC_TINY else _ZOOM_PAD
-    return JUDGES.judge(cls, img.crop(tuple(_pad_box(xy, W, H, pad))))
+    # THIN straight chain (a vertical suspension string is narrow) -> judge the WHOLE chain at training
+    # scale (BASE pad). A missing-DISC makes the whole chain read defective here, and this is the ONLY
+    # view that catches a missing bottom/end disc — zoom/tiling dilutes it away (regression seen on
+    # T28/DJI_0578, where the old tiny->zoom downgrade returned p=0). High-recall: never downgrade.
+    return JUDGES.judge(cls, img.crop(tuple(_pad_box(xy, W, H, _BASE_PAD))))
 
 
 def analyze(image: Image.Image | None, conf: float = CONF_DEFAULT):
