@@ -1,0 +1,43 @@
+# === Ambiente virtual ===
+.venv/
+venv/
+env/
+
+# === Python ===
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ipynb_checkpoints/
+
+# === Modelos e saídas de treino (NÃO versionar no git — use Git LFS / DVC / registry / nuvem) ===
+runs/
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.safetensors
+*.engine
+
+# === Dados (ficam fora do repo: disco local / nuvem) ===
+Real Data/
+detection/
+fault/
+InsPLAD-det/
+InsPLAD-fault/
+*.zip
+*.tar.gz
+
+# === SO / editores ===
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# === Scaffolding de experimento (research local; não faz parte do produto) ===
+synth*.py
+prep_synth_train.py
+extract_hard_neg.py
+eval_tmp_*.py
