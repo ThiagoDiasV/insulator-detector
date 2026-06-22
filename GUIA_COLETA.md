@@ -1,73 +1,73 @@
-# Guia de Coleta de Fotos — para fechar os ≥90% de recall com precisão estável
+# Photo Collection Guide — to close out the ≥90% recall with stable precision
 
-> ## 🎯 ALVO Nº1 (descoberto no mapa dos 12 defeitos, jun/2026): **V-strings COM disco faltando**
-> O diagnóstico provou que a ÚNICA lacuna de dado é **cadeia em "V" com defeito**. Temos ~4406 V
-> **saudáveis** e só **~5 V defeituosos** → o modelo não consegue ter precisão E recall ao mesmo
-> tempo (FT1 alarma em todo V; ft3 não alarma em nenhum V). **Fotografe V-strings com disco
-> faltando, de perto, vários ângulos.** Mire **30-50** exemplos de V defeituoso. Isso, mais que
-> qualquer outra coisa, destrava o modelo. (Defeito em cadeia VERTICAL os dois modelos já pegam.)
+> ## 🎯 TARGET #1 (discovered in the map of the 12 defects, Jun/2026): **V-strings WITH a missing disc**
+> The diagnosis proved that the ONLY data gap is **"V"-shaped strings with a defect**. We have ~4406
+> **healthy** V-strings and only **~5 defective** ones → the model can't achieve precision AND recall at
+> the same time (FT1 alarms on every V; ft3 alarms on no V). **Photograph V-strings with a missing disc,
+> up close, from several angles.** Aim for **30-50** examples of defective V-strings. This, more than
+> anything else, unlocks the model. (Both models already catch defects in VERTICAL strings.)
 
 
 
-> **Por que este guia existe.** Com as 44 fotos atuais (só **13 com defeito** → **12 recortes de
-> disco-faltando**), o classificador *super-generaliza*: cada re-treino conserta um caso e quebra
-> outro (augmentation → fine-tune #1 → fine-tune #2 mostraram o mesmo teto). A correção durável
-> **não é mais ajuste de modelo — é mais dado real**. Este guia diz exatamente o que coletar.
+> **Why this guide exists.** With the current 44 photos (only **13 with a defect** → **12 crops of
+> missing-disc**), the classifier *over-generalizes*: each retrain fixes one case and breaks
+> another (augmentation → fine-tune #1 → fine-tune #2 all showed the same ceiling). The durable fix
+> **is no longer model tuning — it's more real data**. This guide tells you exactly what to collect.
 
 ---
 
-## 1. Quanto coletar (metas escalonadas)
+## 1. How much to collect (staged goals)
 
-| Marco | Fotos COM defeito (disco faltando) | Cadeias SAUDÁVEIS variadas | Resultado esperado |
+| Milestone | Photos WITH a defect (missing disc) | Varied HEALTHY strings | Expected result |
 |---|---|---|---|
-| **Hoje** | ~13 | ~17 | recall 85% / precisão 85% (instável) |
-| **Marco 1 — estabilizar** | **+50** (total ~65) | **+50** | recall e precisão param de "trocar de erro" |
-| **Marco 2 — generalizar** | **~150–200 frames únicos** | ~150 | desempenho confiável fora desta campanha |
+| **Today** | ~13 | ~17 | recall 85% / precision 85% (unstable) |
+| **Milestone 1 — stabilize** | **+50** (total ~65) | **+50** | recall and precision stop "swapping errors" |
+| **Milestone 2 — generalize** | **~150–200 unique frames** | ~150 | reliable performance outside this campaign |
 
-> A auditoria do dataset aponta **>200 frames únicos por tipo de defeito** como o ponto onde o
-> modelo generaliza de verdade. Não precisa chegar lá de uma vez — o **Marco 1 (+50 com defeito)**
-> já deve estabilizar o que hoje oscila.
+> The dataset audit points to **>200 unique frames per defect type** as the point where the model
+> truly generalizes. You don't need to get there all at once — **Milestone 1 (+50 with a defect)**
+> should already stabilize what oscillates today.
 
-## 2. Como enquadrar — **o fator mais importante**
+## 2. How to frame the shot — **the most important factor**
 
-- ✅ **A cadeia de isoladores deve ocupar pelo menos ~20–30% da altura do quadro.** Aproxime até
-  os **discos individuais ficarem nítidos**.
-- ❌ **Evite as panorâmicas** (torre minúscula, <5% do quadro). Hoje **32% das fotos (14 de 44) são
-  "indecidíveis"** justamente por isso — nem o olho humano julga, nem o modelo.
-- 📐 Capture o **mesmo defeito de 2–3 ângulos/distâncias** (frontal e levemente oblíquo) — ajuda o
-  modelo a reconhecer a falha de qualquer ponto de voo.
+- ✅ **The insulator string should fill at least ~20–30% of the frame's height.** Get close enough that
+  the **individual discs are sharp**.
+- ❌ **Avoid the wide panoramas** (tiny tower, <5% of the frame). Today **32% of the photos (14 of 44)
+  are "undecidable"** precisely because of this — neither the human eye nor the model can judge them.
+- 📐 Capture the **same defect from 2–3 angles/distances** (head-on and slightly oblique) — it helps the
+  model recognize the fault from any flight position.
 
-## 3. O que priorizar
+## 3. What to prioritize
 
-1. **Disco faltando** (isolador de vidro) — é o defeito da rota supervisionada, **prioridade nº1**.
-   Fotografe cadeias com disco(s) faltando, de perto.
-2. **Cadeias saudáveis em variedade** (V e I, vários ângulos/luz) — **isto conserta os falsos
-   alarmes**. Os erros DJI_0314/0318/0319 são cadeias saudáveis confundidas com defeito; o modelo
-   precisa ver muitas saudáveis nesses enquadramentos.
-3. **Secundários** (quando der): ferrugem (suspensões, yoke, vari-grip), ninho de pássaro (vari-grip).
+1. **Missing disc** (glass insulator) — it's the defect of the supervised route, **priority #1**.
+   Photograph strings with missing disc(s), up close.
+2. **Healthy strings in variety** (V and I, various angles/lighting) — **this fixes the false
+   alarms**. The DJI_0314/0318/0319 errors are healthy strings mistaken for a defect; the model
+   needs to see many healthy ones in those framings.
+3. **Secondary** (when possible): rust (suspensions, yoke, vari-grip), bird's nest (vari-grip).
 
-## 4. Variar condições
+## 4. Vary the conditions
 
-As 44 atuais são **todas de dia ensolarado, mesma campanha**. Para o modelo não ficar "viciado"
-nessa condição, colete também: **céu nublado, início de manhã / fim de tarde**, e idealmente
-**torres/linhas diferentes**.
+The current 44 are **all from a sunny day, the same campaign**. So the model doesn't get "addicted" to
+that condition, also collect: **overcast sky, early morning / late afternoon**, and ideally
+**different towers/lines**.
 
-## 5. Reserve um conjunto de TESTE (honestidade das métricas)
+## 5. Set aside a TEST set (honest metrics)
 
-Separe **~30–50 fotos (defeito + saudável) que NUNCA entrarão no treino** — só para medir. Hoje
-medimos nas mesmas 44 que geram os recortes de treino, o que deixa os números **otimistas**. Um
-conjunto reservado dá o número real de produção.
+Set aside **~30–50 photos (defect + healthy) that will NEVER enter training** — only for measuring.
+Today we measure on the same 44 that generate the training crops, which makes the numbers
+**optimistic**. A held-out set gives the real production number.
 
-## 6. O fluxo (a ferramenta já existe)
+## 6. The workflow (the tool already exists)
 
-1. **Coletar** as fotos seguindo os itens 2–4.
-2. **Jogar a pasta** na aba **Análise** do app (processa todas).
-3. **Revisar** na aba **Revisão** (você marca a verdade — leva minutos).
-4. **Me avisar** — eu extraio os recortes, re-treino e rodo o **duplo-val** (val da base + as fotos
-   reais) antes de promover. A base validada **nunca** é arriscada.
+1. **Collect** the photos following items 2–4.
+2. **Drop the folder** into the **Analysis** tab of the app (it processes them all).
+3. **Review** in the **Review of real photos** tab (you mark the ground truth — takes minutes).
+4. **Let me know** — I extract the crops, retrain, and run the **double-val** (val on the base + the
+   real photos) before promoting. The validated base is **never** put at risk.
 
 ---
 
-### Resumo de 1 linha
-**Colete ~50 fotos próximas COM disco faltando + ~50 cadeias saudáveis variadas (e reserve ~40 só
-para teste).** Isso estabiliza o que hoje oscila — e é o único caminho honesto para os ≥90%.
+### One-line summary
+**Collect ~50 close-up photos WITH a missing disc + ~50 varied healthy strings (and set aside ~40 just
+for testing).** That stabilizes what oscillates today — and it's the only honest path to the ≥90%.

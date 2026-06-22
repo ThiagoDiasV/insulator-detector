@@ -1,4 +1,4 @@
-# === Ambiente virtual ===
+# === Virtual environment ===
 .venv/
 venv/
 env/
@@ -12,7 +12,7 @@ __pycache__/
 .mypy_cache/
 .ipynb_checkpoints/
 
-# === Modelos e saídas de treino (NÃO versionar no git — use Git LFS / DVC / registry / nuvem) ===
+# === Models & training outputs (do NOT version in git — use Git LFS / DVC / registry / cloud) ===
 runs/
 *.pt
 *.pth
@@ -21,7 +21,7 @@ runs/
 *.safetensors
 *.engine
 
-# === Dados (ficam fora do repo: disco local / nuvem) ===
+# === Data (kept outside the repo: local disk / cloud) ===
 Real Data/
 detection/
 fault/
@@ -30,14 +30,20 @@ InsPLAD-fault/
 *.zip
 *.tar.gz
 
-# === SO / editores ===
+# === OS / editors ===
 .DS_Store
 Thumbs.db
 .vscode/
 .idea/
 
-# === Scaffolding de experimento (research local; não faz parte do produto) ===
+# === Local experiment scaffolding (research only, not part of the product) ===
 synth*.py
 prep_synth_train.py
 extract_hard_neg.py
 eval_tmp_*.py
+
+# === Migration safety backup (local only) ===
+.migration_backup/
+
+# === Disc-labeling dataset (data; label locally, keep out of git) ===
+disc_labeling/

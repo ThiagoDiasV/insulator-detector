@@ -1,14 +1,14 @@
-"""Detecção de anomalia não supervisionada por componente (Anomalib) — MEMORY-SAFE.
+"""Unsupervised per-component anomaly detection (Anomalib) — MEMORY-SAFE.
 
-Treina SÓ com recortes `train/good`; usa `test/good` + `test/<defeito>` para pontuar.
-Métrica principal: AUROC nível-imagem. Gera heatmaps de localização (úteis ao inspetor).
+Trains ONLY on `train/good` crops; uses `test/good` + `test/<defect>` for scoring.
+Main metric: image-level AUROC. Generates localization heatmaps (useful to the inspector).
 
-⚠️ MEMÓRIA: o PatchCore coleta os embeddings de TODAS as imagens "good" antes de subamostrar
-(coreset). Em Mac de 16 GB, rodar isso sobre ~2.400 imagens estoura a RAM e trava o sistema
-(watchdog panic). Por isso `--max-train` limita o nº de imagens "good" — PatchCore precisa de
-poucas centenas de amostras normais. Default conservador: 400.
+⚠️ MEMORY: PatchCore collects the embeddings of ALL "good" images before subsampling
+(coreset). On a 16 GB Mac, running this over ~2,400 images blows up the RAM and freezes the system
+(watchdog panic). That is why `--max-train` limits the number of "good" images — PatchCore needs
+only a few hundred normal samples. Conservative default: 400.
 
-Exemplos:
+Examples:
     poetry run python -m src.anomaly.train --component polymer-insulator --model patchcore
     poetry run python -m src.anomaly.train --component glass-insulator --model padim
 """
@@ -29,22 +29,22 @@ IMG_EXTS = {".jpg", ".jpeg", ".png", ".bmp"}
 
 
 def discover_dirs(component: str) -> tuple[Path, list[Path], Path]:
-    """Retorna (good_dir, abnormal_dirs, normal_test_dir) em caminhos ABSOLUTOS."""
+    """Returns (good_dir, abnormal_dirs, normal_test_dir) as ABSOLUTE paths."""
     root = UNSUPERVISED_DIR / component
     good = root / "train" / "good"
     if not good.is_dir():
-        raise FileNotFoundError(f"Esperado {good} — componente inválido?")
+        raise FileNotFoundError(f"Expected {good} — invalid component?")
     test_dir = root / "test"
     defects = sorted(d for d in test_dir.iterdir() if d.is_dir() and d.name != "good")
     if not defects:
-        raise ValueError(f"Nenhuma pasta de defeito em {test_dir}")
+        raise ValueError(f"No defect folder in {test_dir}")
     return good.resolve(), [d.resolve() for d in defects], (test_dir / "good").resolve()
 
 
 def capped_good_dir(component: str, good_dir: Path, max_train: int, seed: int) -> Path:
-    """Cria um diretório com symlinks para um subconjunto aleatório das imagens 'good'.
+    """Creates a directory with symlinks to a random subset of the 'good' images.
 
-    Mantém o pico de memória do PatchCore sob controle sem copiar imagens.
+    Keeps PatchCore's peak memory under control without copying images.
     """
     imgs = sorted(f for f in good_dir.iterdir() if f.suffix.lower() in IMG_EXTS)
     if len(imgs) <= max_train:
@@ -62,21 +62,21 @@ def capped_good_dir(component: str, good_dir: Path, max_train: int, seed: int) -
 def build_model(name: str, backbone: str | None, coreset: float, imagenet_dir):
     from anomalib.models import EfficientAd, Padim, Patchcore
 
-    # visualizer=False: não guardar heatmap de cada imagem de teste na RAM (estoura 16 GB).
+    # visualizer=False: do not keep each test image's heatmap in RAM (blows past 16 GB).
     if name == "patchcore":
-        # ⚠️ PatchCore segura todos os embeddings de patches + coreset guloso -> pesado em RAM.
-        # Em Mac de 16 GB use cap baixo (--max-train ~100) e coreset baixo; ideal é rodar na nuvem.
+        # ⚠️ PatchCore holds all patch embeddings + greedy coreset -> heavy on RAM.
+        # On a 16 GB Mac use a low cap (--max-train ~100) and low coreset; ideally run in the cloud.
         return Patchcore(backbone=backbone or "wide_resnet50_2", layers=("layer2", "layer3"),
                          coreset_sampling_ratio=coreset, visualizer=False)
     if name == "padim":
-        # PaDiM: memória LIMITADA (Gaussiana por posição), sem loop de coreset -> seguro/rápido local.
+        # PaDiM: BOUNDED memory (Gaussian per position), no coreset loop -> safe/fast locally.
         return Padim(backbone=backbone or "resnet18", layers=["layer1", "layer2", "layer3"],
                      visualizer=False)
     if name == "efficient_ad":
-        # EfficientAd: student-teacher leve. Baixa imagenette (penalidade) + pesos do teacher.
-        # Exige train_batch_size=1. Forte onde o PaDiM falha (defeitos sutis).
+        # EfficientAd: lightweight student-teacher. Downloads imagenette (penalty) + teacher weights.
+        # Requires train_batch_size=1. Strong where PaDiM fails (subtle defects).
         return EfficientAd(imagenet_dir=str(imagenet_dir), model_size="small", visualizer=False)
-    raise ValueError(f"modelo desconhecido: {name}")
+    raise ValueError(f"unknown model: {name}")
 
 
 def main() -> None:
@@ -87,17 +87,17 @@ def main() -> None:
     ap.add_argument("--batch-size", type=int, default=16)
     ap.add_argument("--image-size", type=int, default=224)
     ap.add_argument("--max-train", type=int, default=400,
-                    help="nº máx. de imagens 'good' no treino (0 = sem limite; CUIDADO com a RAM)")
-    ap.add_argument("--coreset", type=float, default=0.1, help="coreset_sampling_ratio do PatchCore")
+                    help="max number of 'good' images in training (0 = no limit; BE CAREFUL with RAM)")
+    ap.add_argument("--coreset", type=float, default=0.1, help="PatchCore's coreset_sampling_ratio")
     ap.add_argument("--max-epochs", type=int, default=0,
-                    help="épocas (0 = default do modelo; efficient_ad precisa de várias)")
+                    help="epochs (0 = model default; efficient_ad needs several)")
     ap.add_argument("--accelerator", default="auto", help="auto|mps|cpu|gpu")
     ap.add_argument("--workers", type=int, default=0)
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--out", default="")
     args = ap.parse_args()
 
-    # EfficientAd exige batch_size=1 (dataloader de penalidade do paper) e treina por várias épocas.
+    # EfficientAd requires batch_size=1 (the paper's penalty dataloader) and trains for several epochs.
     if args.model == "efficient_ad":
         args.batch_size = 1
         if args.max_epochs == 0:
@@ -111,20 +111,20 @@ def main() -> None:
     normal_dir = good_dir
     if args.max_train > 0 and n_good > args.max_train:
         normal_dir = capped_good_dir(args.component, good_dir, args.max_train, args.seed)
-        print(f"[memória] 'good' limitado a {args.max_train} de {n_good} imagens (symlinks)")
-    print(f"[dados] normal_dir={normal_dir}")
-    print(f"[dados] abnormal={[d.name for d in abnormal]}  normal_test={normal_test.parent.name}/good")
+        print(f"[memory] 'good' capped to {args.max_train} of {n_good} images (symlinks)")
+    print(f"[data] normal_dir={normal_dir}")
+    print(f"[data] abnormal={[d.name for d in abnormal]}  normal_test={normal_test.parent.name}/good")
 
     datamodule = Folder(
         name=args.component,
-        root=None,  # caminhos absolutos -> não precisa de root
+        root=None,  # absolute paths -> no root needed
         normal_dir=normal_dir,
         abnormal_dir=abnormal,
         normal_test_dir=normal_test,
         train_batch_size=args.batch_size,
         eval_batch_size=args.batch_size,
         num_workers=args.workers,
-        val_split_mode="same_as_test",  # não rouba amostras do test (defeitos são poucos)
+        val_split_mode="same_as_test",  # don't steal samples from test (defects are few)
         seed=args.seed,
     )
 

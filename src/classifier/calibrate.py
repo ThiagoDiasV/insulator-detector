@@ -1,7 +1,7 @@
-"""Calibra um classificador treinado por temperature scaling (Fase 5 — confiança).
+"""Calibrates a trained classifier via temperature scaling (Phase 5 — confidence).
 
-Reconstrói a MESMA val do treino (split determinístico), coleta logits, ajusta a temperatura
-e salva: a temperatura, ECE antes/depois e os reliability diagrams.
+Rebuilds the SAME val split as training (deterministic split), collects logits, fits the temperature
+and saves: the temperature, ECE before/after and the reliability diagrams.
 
     poetry run python -m src.classifier.calibrate --component glass-insulator
 """
@@ -49,7 +49,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--component", default="glass-insulator")
     ap.add_argument("--arch", default="efficientnet_b0")
-    ap.add_argument("--device", default="cpu", help="cpu (seguro) | mps")
+    ap.add_argument("--device", default="cpu", help="cpu (safe) | mps")
     ap.add_argument("--seed", type=int, default=42)
     args = ap.parse_args()
 
@@ -77,7 +77,7 @@ def main() -> None:
     ece_after = calibration.expected_calibration_error(probs_after, labels)
 
     calibration.reliability_diagram(probs_before, labels, run_dir / "reliability_before.png",
-                                    title=f"{args.component} (sem calib.)")
+                                    title=f"{args.component} (no calib.)")
     calibration.reliability_diagram(probs_after, labels, run_dir / "reliability_after.png",
                                     title=f"{args.component} (T={temperature:.2f})")
 

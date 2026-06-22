@@ -1,8 +1,8 @@
-"""Consolida as métricas de todos os modelos treinados num placar único (runs/REPORT.md).
+"""Consolidates the metrics of all trained models into a single scoreboard (runs/REPORT.md).
 
-Junta a rota supervisionada (classificadores) e a não supervisionada (anomalia) com as
-métricas que importam para "confiança": recall por defeito, AP/PR-AUC e recall@precisão,
-e AUROC para anomalia.
+Combines the supervised route (classifiers) and the unsupervised one (anomaly) with the
+metrics that matter for "confidence": recall per defect, AP/PR-AUC and recall@precision,
+and AUROC for anomaly.
 
     poetry run python -m src.report
 """
@@ -47,7 +47,7 @@ def load_anomaly() -> list[dict]:
     rows = []
     for p in sorted(glob.glob(str(RUNS_DIR / "anomaly" / "*" / "metrics.json"))):
         if os.path.basename(os.path.dirname(p)).startswith("_"):
-            continue  # ignora _smoke
+            continue  # ignore _smoke
         m = json.load(open(p))
         met = m.get("metrics", {})
         rows.append({
@@ -61,10 +61,10 @@ def load_anomaly() -> list[dict]:
 
 
 def render_md(clf: list[dict], ano: list[dict]) -> str:
-    out = ["# Placar de modelos — detecção de defeitos em cadeias de isoladores\n"]
+    out = ["# Model scoreboard — defect detection in insulator strings\n"]
 
-    out.append("## Rota supervisionada (classificadores)\n")
-    out.append("| Componente | Defeito | macroF1 | Recall | Precisão | AP | Recall@P≥0.9 |")
+    out.append("## Supervised route (classifiers)\n")
+    out.append("| Component | Defect | macroF1 | Recall | Precision | AP | Recall@P≥0.9 |")
     out.append("|---|---|---:|---:|---:|---:|---:|")
     for r in clf:
         for d in r["defects"]:
@@ -72,21 +72,21 @@ def render_md(clf: list[dict], ano: list[dict]) -> str:
                        f"{d['recall']} | {d['precision']} | {d['ap']} | {d['recall_at_p90']} |")
     out.append("")
 
-    out.append("## Rota não supervisionada (anomalia)\n")
+    out.append("## Unsupervised route (anomaly)\n")
     if ano:
-        out.append("| Componente | Algoritmo | Defeito(s) | AUROC | F1 |")
+        out.append("| Component | Algorithm | Defect(s) | AUROC | F1 |")
         out.append("|---|---|---|---:|---:|")
         for r in ano:
             defs = ", ".join(d.split("/")[-1] for d in (r["defects"] or []))
             out.append(f"| {r['component']} | {r['model']} | {defs} | {r['image_auroc']} | {r['image_f1']} |")
     else:
-        out.append("_(nenhum modelo de anomalia treinado ainda)_")
+        out.append("_(no anomaly model trained yet)_")
     out.append("")
 
-    out.append("## Notas de confiança")
-    out.append("- Métricas em split **anti-leakage por frame** (nenhum frame cruza train/val).")
-    out.append("- Barra = **recall do defeito** e **recall@precisão≥0.9**, não accuracy.")
-    out.append("- AUROC nível-imagem (sem máscara de pixel no dataset).")
+    out.append("## Confidence notes")
+    out.append("- Metrics on a **per-frame anti-leakage split** (no frame crosses train/val).")
+    out.append("- Bar = **defect recall** and **recall@precision≥0.9**, not accuracy.")
+    out.append("- Image-level AUROC (no pixel mask in the dataset).")
     return "\n".join(out)
 
 
@@ -96,7 +96,7 @@ def main() -> None:
     out_path = RUNS_DIR / "REPORT.md"
     out_path.write_text(md, encoding="utf-8")
     print(md)
-    print(f"\n[salvo] {out_path}")
+    print(f"\n[saved] {out_path}")
 
 
 if __name__ == "__main__":

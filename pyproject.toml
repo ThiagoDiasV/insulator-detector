@@ -16,7 +16,7 @@ anomalib = "^2.5.0"
 [project]
 name = "insulator-defects"
 version = "0.1.0"
-description = "Detecção de defeitos em cadeias de isoladores — classificador + anomalia + detector YOLO"
+description = "Defect detection in insulator strings — classifier + anomaly + YOLO detector"
 authors = [{ name = "Thiago Dias" }]
 requires-python = ">=3.11,<3.13"
 

@@ -1,12 +1,12 @@
-"""Extrai recortes REAIS de isolador de vidro das fotos de TORRE, rotulados pela revisão.
+"""Extracts REAL glass-insulator crops from TOWER photos, labeled by the review.
 
-  - fotos OK      -> recorte inteiro + tiles = 'good'   (inclui os V-strings que o modelo errou -> conserta os FP)
-  - fotos defeito -> só o(s) recorte(s) que o modelo marcou 'missing-cap' = 'missing-cap'
-                     (não inventa positivo nos FN, onde o modelo não detectou o defeito)
-  - torres do conjunto de TESTE (held-out) -> IGNORADAS (nunca treinam)
-  - sem detecção / indecidível -> ignorado
+  - OK photos      -> whole crop + tiles = 'good'   (includes the V-strings the model got wrong -> fixes the FPs)
+  - defect photos  -> only the crop(s) the model marked 'missing-cap' = 'missing-cap'
+                     (does not invent positives on the FNs, where the model did not detect the defect)
+  - towers from the TEST set (held-out) -> IGNORED (never trained on)
+  - no detection / undecidable -> ignored
 
-Chaveia por (torre, arquivo) — nomes repetem entre torres. Bbox vem de preds_producao.csv.
+Keyed by (tower, file) — names repeat across towers. Bbox comes from predictions.csv.
 """
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parent
 RUNS = ROOT / "runs"
 REAL = Path(os.environ.get("REAL_DIR", str(ROOT / "Real Data")))
 OUT = RUNS / "real_crops" / "glass-insulator"
-DEFECT, OK = "🔴 Tem defeito", "✅ Está OK"
+DEFECT, OK = "🔴 Has defect", "✅ OK"
 HELDOUT = {t for t in os.environ.get("HELDOUT", "T21,T5,T16,T24,T30,T35").split(",") if t}
 _BASE_PAD, _ZOOM_PAD, _FRAC_TINY, _TILE_MIN = 0.2, 0.05, 0.04, 450
 
@@ -34,7 +34,7 @@ def _pad_box(xy, W, H, m):
     return [max(0, x1 - m * bw), max(0, y1 - m * bh), min(W, x2 + m * bw), min(H, y2 + m * bh)]
 
 
-def _tiles(crop, fracs=((0.5, 0.25), (0.34, 0.17))):  # idêntico ao app.py (consistência treino/inferência)
+def _tiles(crop, fracs=((0.5, 0.25), (0.34, 0.17))):  # identical to app.py (train/inference consistency)
     w, h = crop.size
     out = []
     for frac, sfrac in fracs:
@@ -66,11 +66,11 @@ def read(p):
         return list(csv.DictReader(f))
 
 
-labels = {(r["pasta"], r["arquivo"]): r["veredito_real"] for r in read(RUNS / "labels_producao.csv")}
+labels = {(r["folder"], r["file"]): r["verdict"] for r in read(RUNS / "labels.csv")}
 glass = defaultdict(list)
-for r in read(RUNS / "preds_producao.csv"):
-    if r["componente"].startswith("glass insulator") and "imagem inteira" not in r["componente"]:
-        glass[(r["pasta"], r["arquivo"])].append(r)
+for r in read(RUNS / "predictions.csv"):
+    if r["component"].startswith("glass insulator") and "whole image" not in r["component"]:
+        glass[(r["folder"], r["file"])].append(r)
 orig = {(p.parent.name, p.name): p for p in REAL.rglob("*") if p.suffix.lower() in (".jpg", ".jpeg", ".png")}
 
 if OUT.exists():
@@ -81,19 +81,19 @@ if OUT.exists():
 n = Counter()
 used = Counter()
 for key, rows in glass.items():
-    pasta, arquivo = key
+    folder, file = key
     ver = labels.get(key)
     if ver not in (DEFECT, OK) or key not in orig:
         continue
-    if pasta in HELDOUT:                       # torre de TESTE -> não entra no treino
+    if folder in HELDOUT:                       # TEST tower -> does not enter training
         used["heldout_skip"] += 1
         continue
     img = Image.open(orig[key]).convert("RGB")
     if max(img.size) > 2560:
         img.thumbnail((2560, 2560))
     W, H = img.size
-    stem = f"{pasta}_{arquivo.rsplit('.', 1)[0]}"
-    if ver == OK:                              # todos os recortes = good (inclui V-strings que o modelo errou)
+    stem = f"{folder}_{file.rsplit('.', 1)[0]}"
+    if ver == OK:                              # all crops = good (includes V-strings the model got wrong)
         for j, r in enumerate(rows):
             xy = ast.literal_eval(r["bbox"])
             pad, large = _pad_for(xy, W, H)
@@ -105,22 +105,22 @@ for key, rows in glass.items():
                 c.save(OUT / "good" / f"{stem}__{j}_{k}.jpg", quality=90)
                 n["good"] += 1
         used["OK"] += 1
-    else:                                      # defeito -> só o que o MODELO marcou missing-cap (não inventa nos FN)
+    else:                                      # defect -> only what the MODEL marked missing-cap (does not invent on FNs)
         mc = [r for r in rows if r.get("label") == "missing-cap"]
         if not mc:
-            used["defeito_FN_sem_recorte"] += 1
+            used["defect_FN_no_crop"] += 1
             continue
-        best = max(mc, key=lambda r: float(r["p_defeito"] or 0))
+        best = max(mc, key=lambda r: float(r["p_defect"] or 0))
         xy = ast.literal_eval(best["bbox"])
         pad, _ = _pad_for(xy, W, H)
         crop = img.crop(tuple(_pad_box(xy, W, H, pad)))
         if min(crop.size) >= 32:
             crop.save(OUT / "missing-cap" / f"{stem}__mc.jpg", quality=90)
             n["missing-cap"] += 1
-        used["defeito"] += 1
+        used["defect"] += 1
 
-print(f"HELDOUT (teste, fora do treino): {sorted(HELDOUT)}")
-print(f"recortes reais de TREINO: good={n['good']}  missing-cap={n['missing-cap']}")
-print(f"fotos usadas: OK={used['OK']}  defeito={used['defeito']}  "
-      f"(FN sem recorte={used['defeito_FN_sem_recorte']}, held-out puladas={used['heldout_skip']})")
+print(f"HELDOUT (test, outside training): {sorted(HELDOUT)}")
+print(f"real TRAINING crops: good={n['good']}  missing-cap={n['missing-cap']}")
+print(f"photos used: OK={used['OK']}  defect={used['defect']}  "
+      f"(FN without crop={used['defect_FN_no_crop']}, held-out skipped={used['heldout_skip']})")
 print(f"-> {OUT}")

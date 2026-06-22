@@ -1,6 +1,6 @@
-"""Inferência de um classificador de defeitos treinado (carrega checkpoint -> prediz um recorte).
+"""Inference for a trained defect classifier (loads checkpoint -> predicts on a crop).
 
-Bloco reutilizado pelo pipeline end-to-end (Fase 4).
+Block reused by the end-to-end pipeline (Phase 4).
 
     poetry run python -m src.classifier.predict \
         --ckpt runs/classifier/glass-insulator_efficientnet_b0/best.pt --image <crop.jpg>
@@ -26,9 +26,9 @@ from src.common.config import device
 class LoadedClassifier:
     model: torch.nn.Module
     classes: list[str]
-    transform: transforms.Compose  # corte central (igual ao treino) p/ crops ~quadrados
+    transform: transforms.Compose  # center crop (same as training) for ~square crops
     device: str
-    transform_square: "transforms.Compose | None" = None  # preserva crops alongados (cadeia de isolador)
+    transform_square: "transforms.Compose | None" = None  # preserves elongated crops (insulator string)
 
 
 def load_classifier(ckpt_path: str | Path, dev: str | None = None) -> LoadedClassifier:
@@ -58,8 +58,8 @@ def predict(clf: LoadedClassifier, image: Image.Image | str | Path) -> dict:
     if not isinstance(image, Image.Image):
         image = Image.open(image)
     image = image.convert("RGB")
-    # crop muito alongado (ex.: cadeia de isolador) -> redimensiona inteiro (quadrado), p/ nao
-    # perder as pontas no corte central; crop ~quadrado -> corte central (igual ao treino).
+    # very elongated crop (e.g. insulator string) -> resize whole thing (square), so we don't
+    # lose the ends in the center crop; ~square crop -> center crop (same as training).
     w, h = image.size
     tf = clf.transform
     if clf.transform_square is not None and max(w, h) / max(1, min(w, h)) > 1.3:

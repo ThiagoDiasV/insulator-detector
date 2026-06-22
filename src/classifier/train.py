@@ -1,10 +1,10 @@
-"""Treino de um classificador de defeitos por componente (transfer learning com timm).
+"""Train a per-component defect classifier (transfer learning with timm).
 
-Exemplo:
+Example:
     poetry run python -m src.classifier.train --component glass-insulator --epochs 15
 
-Começa pelo `glass-insulator` (good vs missing-cap): dado limpo e balanceado, ideal para
-aprender o loop. Seleção de modelo por MACRO-F1 no val (nunca accuracy).
+Starts with `glass-insulator` (good vs missing-cap): clean, balanced data, ideal for
+learning the loop. Model selection by MACRO-F1 on val (never accuracy).
 """
 from __future__ import annotations
 
@@ -38,9 +38,9 @@ def seed_everything(seed: int = 42) -> None:
 
 
 class _ZoomOutContext:
-    """Cola o recorte (objeto 0.4-0.8 do quadro) num canvas maior com fundo de céu/vegetação
-    seca/blur — simula o recorte FOLGADO e o contexto que o detector entrega numa foto de drone
-    (vs. o recorte fechado da base). Ataca os falsos positivos no enquadramento real."""
+    """Pastes the crop (object 0.4-0.8 of the frame) onto a larger canvas with a sky/dry
+    vegetation/blur background — simulates the LOOSE crop and the context the detector delivers
+    in a drone photo (vs. the tight crop of the base dataset). Targets false positives in the real framing."""
 
     def __init__(self, p: float = 0.4, scale: tuple = (0.4, 0.8)):
         self.p, self.scale = p, scale
@@ -52,19 +52,19 @@ class _ZoomOutContext:
         s = random.uniform(*self.scale)
         cw, ch = max(w + 1, round(w / s)), max(h + 1, round(h / s))
         r = random.random()
-        if r < 0.4:                                   # céu claro
+        if r < 0.4:                                   # clear sky
             bg = Image.new("RGB", (cw, ch), (random.randint(150, 200), random.randint(180, 215), random.randint(205, 240)))
-        elif r < 0.7:                                 # vegetação seca / cerrado
+        elif r < 0.7:                                 # dry vegetation / cerrado
             bg = Image.new("RGB", (cw, ch), (random.randint(115, 160), random.randint(105, 140), random.randint(70, 105)))
-        else:                                         # blur ampliado do próprio recorte
+        else:                                         # enlarged blur of the crop itself
             bg = img.resize((cw, ch)).filter(ImageFilter.GaussianBlur(8))
         bg.paste(img, (random.randint(0, cw - w), random.randint(0, ch - h)))
         return bg
 
 
 class _DownscaleBlur:
-    """Reduz para 96-160px e re-amplia (+ blur leve): simula a perda de textura do disco
-    num isolador pequeno/distante na foto de drone. Ataca os falsos negativos."""
+    """Downscales to 96-160px and re-enlarges (+ light blur): simulates the texture loss of the disc
+    on a small/distant insulator in a drone photo. Targets false negatives."""
 
     def __init__(self, p: float = 0.3, lo: int = 96, hi: int = 160):
         self.p, self.lo, self.hi = p, lo, hi
@@ -83,8 +83,8 @@ class _DownscaleBlur:
 
 def build_transforms(img_size: int, mean, std, prod_aug: bool = False):
     if prod_aug:
-        # "enquadramento real": simula escala/contexto/perspectiva/textura de foto de drone,
-        # SEM mudar imagens/labels da base (forgetting ~zero — duplo-val protege a base).
+        # "real framing": simulates scale/context/perspective/texture of a drone photo,
+        # WITHOUT changing base images/labels (forgetting ~zero — dual-val protects the base).
         train_tf = transforms.Compose([
             transforms.RandomResizedCrop(img_size, scale=(0.7, 1.0), ratio=(0.7, 1.4)),
             _ZoomOutContext(p=0.4),
@@ -124,7 +124,7 @@ def make_sampler(labels: list[int], n_classes: int) -> WeightedRandomSampler:
 
 
 def scan_extra(root: Path, classes) -> list:
-    """Varre recortes extra (subpastas = classes canônicas) p/ misturar no train (dado real)."""
+    """Scans extra crops (subfolders = canonical classes) to mix into train (real data)."""
     exts = {".jpg", ".jpeg", ".png", ".bmp"}
     idx = {c: i for i, c in enumerate(classes)}
     out = []
@@ -161,21 +161,21 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--component", default="glass-insulator")
     ap.add_argument("--split-mode", default="clean", choices=["clean", "official"],
-                    help="clean = re-split por frame anti-leakage; official = pastas do dataset")
+                    help="clean = anti-leakage re-split by frame; official = dataset folders")
     ap.add_argument("--model", default="efficientnet_b0")
     ap.add_argument("--epochs", type=int, default=15)
     ap.add_argument("--batch-size", type=int, default=32)
     ap.add_argument("--lr", type=float, default=3e-4)
     ap.add_argument("--weight-decay", type=float, default=1e-4)
-    ap.add_argument("--freeze-epochs", type=int, default=2, help="épocas só com a cabeça")
+    ap.add_argument("--freeze-epochs", type=int, default=2, help="epochs with the head only")
     ap.add_argument("--max-per-class", type=int, default=0,
-                    help="subamostra cada classe de treino até N (0 = sem limite); o sampler já balanceia")
-    ap.add_argument("--img-size", type=int, default=0, help="0 = usa o default do modelo timm")
+                    help="subsample each train class down to N (0 = no limit); the sampler already balances")
+    ap.add_argument("--img-size", type=int, default=0, help="0 = use the timm model default")
     ap.add_argument("--prod-aug", action="store_true",
-                    help="augmentation 'enquadramento real' (zoom-out+contexto+perspectiva+blur) p/ adaptar ao drone")
-    ap.add_argument("--init-from", default="", help="ckpt p/ inicializar pesos (fine-tune) em vez de só ImageNet")
-    ap.add_argument("--extra-train-dir", default="", help="dir com recortes reais (subpastas=classes) p/ misturar no train")
-    ap.add_argument("--extra-repeat", type=int, default=1, help="replica os recortes extra N vezes (oversample do dado real)")
+                    help="'real framing' augmentation (zoom-out+context+perspective+blur) to adapt to drone")
+    ap.add_argument("--init-from", default="", help="ckpt to initialize weights (fine-tune) instead of ImageNet only")
+    ap.add_argument("--extra-train-dir", default="", help="dir with real crops (subfolders=classes) to mix into train")
+    ap.add_argument("--extra-repeat", type=int, default=1, help="replicate the extra crops N times (oversample real data)")
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--precision-floor", type=float, default=0.9)
     ap.add_argument("--beta", type=float, default=2.0)
@@ -202,14 +202,14 @@ def main() -> None:
         extra = scan_extra(Path(args.extra_train_dir), get_spec(args.component).classes)
         train_samples = train_samples + extra * args.extra_repeat
         from collections import Counter
-        print(f"[extra] +{len(extra)} recortes reais x{args.extra_repeat} "
-              f"(por classe: {dict(Counter(s.label for s in extra))}) -> train total={len(train_samples)}")
+        print(f"[extra] +{len(extra)} real crops x{args.extra_repeat} "
+              f"(per class: {dict(Counter(s.label for s in extra))}) -> train total={len(train_samples)}")
     summary = summarize_split(args.component, train_samples, val_samples)
     if summary["leakage"]:
-        print(f"[AVISO] vazamento de frames entre train/val: {summary['overlapping_frames']}")
+        print(f"[WARNING] frame leakage between train/val: {summary['overlapping_frames']}")
     else:
-        print(f"[ok] sem vazamento (train={summary['train_frames']} val={summary['val_frames']} frames, "
-              f"modo={args.split_mode})")
+        print(f"[ok] no leakage (train={summary['train_frames']} val={summary['val_frames']} frames, "
+              f"mode={args.split_mode})")
 
     model = timm.create_model(args.model, pretrained=True, num_classes=0)
     cfg = timm.data.resolve_model_data_config(model)
@@ -221,15 +221,15 @@ def main() -> None:
     n_classes = len(classes)
     train_ds = CropDataset(train_samples, classes, train_tf)
     val_ds = CropDataset(val_samples, classes, eval_tf)
-    print(f"[dados] classes={classes}")
-    print(f"[dados] train={train_ds.class_counts()} val={val_ds.class_counts()} (img_size={img_size})")
+    print(f"[data] classes={classes}")
+    print(f"[data] train={train_ds.class_counts()} val={val_ds.class_counts()} (img_size={img_size})")
 
-    # recria o modelo com a cabeça do nº certo de classes
+    # rebuild the model with a head of the right number of classes
     model = timm.create_model(args.model, pretrained=True, num_classes=n_classes).to(dev)
     if args.init_from:
         ck = torch.load(args.init_from, map_location=dev)
         model.load_state_dict(ck["state_dict"])
-        print(f"[init] fine-tune a partir de {args.init_from}")
+        print(f"[init] fine-tune from {args.init_from}")
 
     sampler = make_sampler(train_ds.labels(), n_classes)
     train_loader = DataLoader(train_ds, batch_size=args.batch_size, sampler=sampler,
@@ -267,7 +267,7 @@ def main() -> None:
         macro_f1 = ev["macro_f1"]
         defect_recalls = {c: round(ev["per_class"][c]["recall"], 3) for c in classes if c != "good"}
         print(f"[ep {epoch:>2}/{args.epochs}] loss={train_loss:.4f} "
-              f"macroF1={macro_f1:.4f} acc={ev['accuracy']:.4f} recall_defeito={defect_recalls}")
+              f"macroF1={macro_f1:.4f} acc={ev['accuracy']:.4f} recall_defect={defect_recalls}")
         history.append({"epoch": epoch, "train_loss": train_loss, "macro_f1": macro_f1,
                         "accuracy": ev["accuracy"]})
 
@@ -281,7 +281,7 @@ def main() -> None:
         w.writeheader()
         w.writerows(history)
 
-    # avaliação final com o melhor checkpoint + plots
+    # final evaluation with the best checkpoint + plots
     ckpt = torch.load(best_path, map_location=dev)
     model.load_state_dict(ckpt["state_dict"])
     y_true, y_prob = evaluate(model, val_loader, dev)
@@ -293,8 +293,8 @@ def main() -> None:
     final["split_mode"] = args.split_mode
     final["split"] = summary
     (run_dir / "metrics.json").write_text(json.dumps(final, indent=2, ensure_ascii=False))
-    print(f"\n[done] melhor macroF1={best_f1:.4f}  ->  {run_dir}")
-    print(f"[done] pontos de operação por defeito: "
+    print(f"\n[done] best macroF1={best_f1:.4f}  ->  {run_dir}")
+    print(f"[done] operating points per defect: "
           f"{json.dumps(final['defect_operating_points'], indent=2, ensure_ascii=False)}")
 
 

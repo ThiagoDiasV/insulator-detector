@@ -1,14 +1,14 @@
-"""Roteamento: classe do detector -> "juiz" de defeito (classificador ou anomalia).
+"""Routing: detector class -> defect "judge" (classifier or anomaly).
 
-O detector YOLO emite nomes de classe com espaço (ex.: "glass insulator"). Cada um é
-roteado ao modelo de defeito correto. Componentes sem modelo de defeito (dampers, spacer,
-esfera, placa…) são apenas localizados, sem julgamento.
+The YOLO detector emits class names with spaces (e.g., "glass insulator"). Each one is
+routed to the correct defect model. Components without a defect model (dampers, spacer,
+sphere, plate...) are only localized, with no judgment.
 
-Decisão por componente (do plano):
-  - vidro: defeito "disco faltando" tem rota SUPERVISIONADA (dado balanceado) -> classifier
-  - polímero (cadeia): "rasgado" só existe como anomalia (22 positivos) -> anomaly
-  - ferragens com dado balanceado (upper-shackle, suspensões, yoke, vari-grip) -> classifier
-  - ferragens só com anomalia (lower-shackle, glass shackles) -> anomaly
+Decision per component (from the plan):
+  - glass: defect "missing-cap" uses a SUPERVISED route (balanced data) -> classifier
+  - polymer (string): "torn" only exists as anomaly (22 positives) -> anomaly
+  - hardware with balanced data (upper-shackle, suspensions, yoke, vari-grip) -> classifier
+  - hardware with anomaly only (lower-shackle, glass shackles) -> anomaly
 """
 from __future__ import annotations
 
@@ -17,22 +17,22 @@ from pathlib import Path
 
 from src.common.config import RUNS_DIR
 
-# Override opcional do checkpoint por componente — usado pelo --model do app (A/B de modelos).
+# Optional per-component checkpoint override — used by the app's --model (A/B of models).
 _CKPT_OVERRIDE: dict[str, Path] = {}
 
 
 def set_classifier_ckpt(model: str, path) -> None:
-    """Aponta o classificador de um componente (ex.: 'glass-insulator') para um checkpoint específico."""
+    """Point a component's classifier (e.g., 'glass-insulator') to a specific checkpoint."""
     _CKPT_OVERRIDE[model] = Path(path)
 
 
 @dataclass(frozen=True)
 class Judge:
     kind: str  # "classifier" | "anomaly" | "none"
-    model: str  # nome do componente (= subpasta em runs/)
+    model: str  # component name (= subfolder in runs/)
 
     def classifier_ckpt(self, arch: str = "efficientnet_b0"):
-        if self.model in _CKPT_OVERRIDE:               # --model do app aponta aqui
+        if self.model in _CKPT_OVERRIDE:               # the app's --model points here
             return _CKPT_OVERRIDE[self.model]
         return RUNS_DIR / "classifier" / f"{self.model}_{arch}" / "best.pt"
 
@@ -40,7 +40,7 @@ class Judge:
         return RUNS_DIR / "anomaly" / f"{self.model}_{algo}"
 
     def best_anomaly(self, prefer: tuple[str, ...] = ("patchcore", "efficient_ad", "padim")):
-        """Escolhe o modelo de anomalia mais forte que realmente tenha peso salvo (model.ckpt)."""
+        """Pick the strongest anomaly model that actually has a saved weight (model.ckpt)."""
         for algo in prefer:
             run = self.anomaly_run(algo)
             if run.exists() and any(run.rglob("model.ckpt")):
@@ -50,7 +50,7 @@ class Judge:
 
 NONE = Judge("none", "")
 
-# Chave = nome EXATO da classe no detector (dataset.yaml).
+# Key = EXACT detector class name (dataset.yaml).
 ROUTING: dict[str, Judge] = {
     "glass insulator": Judge("classifier", "glass-insulator"),
     "polymer insulator": Judge("anomaly", "polymer-insulator"),
@@ -64,7 +64,7 @@ ROUTING: dict[str, Judge] = {
     "glass insulator big shackle": Judge("anomaly", "glass-insulator-big-shackle"),
     "glass insulator small shackle": Judge("anomaly", "glass-insulator-small-shackle"),
     "glass insulator tower shackle": Judge("anomaly", "glass-insulator-tower-shackle"),
-    # localizados, sem juiz de defeito:
+    # localized, with no defect judge:
     "yoke": NONE, "spacer": NONE, "stockbridge damper": NONE, "spiral damper": NONE,
     "tower id plate": NONE, "sphere": NONE,
 }

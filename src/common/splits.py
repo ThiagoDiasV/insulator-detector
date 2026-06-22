@@ -1,11 +1,11 @@
-"""Splits train/val seguros contra vazamento (leakage), agrupados por frame de voo.
+"""Leakage-safe train/val splits, grouped by flight frame.
 
-Dois modos:
-  - "official": usa as pastas train/ e val/ do dataset, mas OPCIONALMENTE remove do val
-    os recortes cujo frame também aparece no train (a split oficial da base tem alguns
-    frames que cruzam — ex.: glass tem 11 frames em comum). Comparável ao paper.
-  - "clean": junta tudo e refaz o split com GroupShuffleSplit por frame, garantindo que
-    nenhum frame cruze. Estimativa de campo mais honesta. (Recomendado para "confiança".)
+Two modes:
+  - "official": uses the dataset's train/ and val/ folders, but OPTIONALLY removes from val
+    the crops whose frame also appears in train (the base's official split has some
+    frames that cross over — e.g.: glass has 11 frames in common). Comparable to the paper.
+  - "clean": pools everything and redoes the split with GroupShuffleSplit by frame, ensuring that
+    no frame crosses over. A more honest field estimate. (Recommended for "confidence".)
 """
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ def official_split(component: str, drop_leakage: bool = True) -> tuple[list[Samp
 
 
 def clean_split(component: str, val_frac: float = 0.15, seed: int = 42) -> tuple[list[Sample], list[Sample]]:
-    """Junta train+val oficiais e refaz o split por frame (nenhum frame cruza)."""
+    """Pools official train+val and redoes the split by frame (no frame crosses over)."""
     pooled = scan_split(component, "train") + scan_split(component, "val")
     groups = [s.group for s in pooled]
     labels = [s.label for s in pooled]
@@ -45,7 +45,7 @@ def get_split(component: str, mode: str = "clean", **kw) -> tuple[list[Sample], 
         return official_split(component, drop_leakage=kw.get("drop_leakage", True))
     if mode == "clean":
         return clean_split(component, val_frac=kw.get("val_frac", 0.15), seed=kw.get("seed", 42))
-    raise ValueError(f"modo de split desconhecido: {mode}")
+    raise ValueError(f"unknown split mode: {mode}")
 
 
 def summarize_split(component: str, train: list[Sample], val: list[Sample]) -> dict:

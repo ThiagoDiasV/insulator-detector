@@ -1,14 +1,14 @@
-"""Interface gráfica (Gradio) de inspeção de cadeias de isoladores.
+"""Graphical interface (Gradio) for inspecting insulator strings.
 
-UX para usuário comum (engenheiro eletricista, não ML): envia a foto da cadeia e vê,
-em linguagem simples, se há defeito (disco faltando, ferrugem, ninho). Os modelos rodam
-"por baixo": detector localiza os componentes -> une caixas sobrepostas -> cada componente
-é avaliado por um verificador de defeito. Controles técnicos ficam no painel "Avançado".
+UX for a non-ML user (an electrical engineer): they upload the photo of the string and see,
+in plain language, whether there is a defect (missing cap, rust, nest). The models run
+"under the hood": the detector locates the components -> merges overlapping boxes -> each component
+is assessed by a defect checker. Technical controls live in the "Advanced" panel.
 
-Uso:
+Usage:
     python -m src.gui.app                   # CPU, http://127.0.0.1:7860
-    $env:DETECTOR_WEIGHTS="...best.pt"      # fixa um modelo específico do detector
-    $env:GUI_DEVICE=0                        # usa a GPU
+    $env:DETECTOR_WEIGHTS="...best.pt"      # pin a specific detector model
+    $env:GUI_DEVICE=0                        # use the GPU
 """
 from __future__ import annotations
 
@@ -25,14 +25,56 @@ from src.pipeline.run import Judges
 
 DEVICE = os.environ.get("GUI_DEVICE", "cpu")
 PORT = int(os.environ.get("GUI_PORT", "7860"))
-CONF_DEFAULT = 0.25  # escolha do usuário: + precisão (DJI_0317 fica OK, menos falso alarme) ao custo de recall (DJI_0577 some)
-DET_IMGSZ = int(os.environ.get("DET_IMGSZ", "1280"))  # 1280 pega os defeitos com mais consistência (1536 fazia defeitos sumirem)
-DET_SCALES = tuple(int(s) for s in os.environ.get("DET_SCALES", "1280,2048").split(","))  # detecção multi-escala (o mesmo isolador some em escala única)
+CONF_DEFAULT = float(os.environ.get("CONF_DEFAULT", "0.10"))        # HIGH-RECALL deploy: low conf boxes every insulator (more false positives, never miss one)
+ALARM_THRESHOLD = float(os.environ.get("ALARM_THRESHOLD", "0.15"))  # flag a defect at low p_defect (recall-favoring; raise toward 0.5 for fewer false alarms)
+DET_IMGSZ = int(os.environ.get("DET_IMGSZ", "1280"))  # 1280 catches the defects more consistently (1536 made defects disappear)
+DET_SCALES = tuple(int(s) for s in os.environ.get("DET_SCALES", "1280,2048").split(","))  # multi-scale detection (the same insulator disappears at a single scale)
 
-# Modelos do classificador de disco-faltando, p/ o --model (A/B). 'atual' = o best.pt vigente.
+# SAHI-style TILED detection — recovers chains the full-frame pass NEVER boxes. Vertical suspension
+# chains (small-in-frame against busy dark tower steel) don't fire at any single full-frame scale/conf;
+# native-res local tiles fix it. Measured on Real Data: prod boxes 0 chains on 8000px photos that
+# clearly contain 2-4 -> silently passed. Tiling recovers them at ~14 passes/photo (use a GPU).
+DET_TILED = os.environ.get("DET_TILED", "1") != "0"
+DET_TILE = int(os.environ.get("DET_TILE", "1536"))                  # tile side (px) on the capped full-res image
+DET_TILE_OVERLAP = float(os.environ.get("DET_TILE_OVERLAP", "0.30"))
+DET_TILE_IMGSZ = int(os.environ.get("DET_TILE_IMGSZ", "1536"))
+DET_TILE_CONF = float(os.environ.get("DET_TILE_CONF", "0.05"))      # low: the classifier filters non-insulator crops downstream
+DET_TILE_MAXSIDE = int(os.environ.get("DET_TILE_MAXSIDE", "4096"))  # cap full-res so the tile grid stays bounded
+
+
+def _best_device() -> str:
+    """Detection default: GPU if present (tiled detection is ~14 passes/photo — too slow on CPU)."""
+    try:
+        import torch
+        if torch.cuda.is_available():
+            return "cuda:0"
+    except Exception:
+        pass
+    return DEVICE
+
+
+DET_DEVICE = os.environ.get("DET_DEVICE") or _best_device()  # detector device (classifier still uses GUI_DEVICE)
+
+# Only these detector classes are analyzed AND drawn — everything else (shackles, dampers, yokes,
+# lightning-rod hardware, spacer, sphere, plate) is dropped so the view stays focused on the insulators.
+# Override: ANALYSIS_CLASSES="glass insulator" for glass-only, or ANALYSIS_CLASSES="" to show every component.
+ANALYSIS_CLASSES = {c.strip() for c in os.environ.get(
+    "ANALYSIS_CLASSES", "glass insulator, polymer insulator").split(",") if c.strip()}
+
+# Tiling exists to recover small-in-frame GLASS chains. Other classes (esp. polymer insulator) are
+# large and detected fine in the full-frame pass; on a glass V-string the tiles mislabel disc-stack
+# fragments as "polymer" — measured: tiles produced 39 of 43 polymer boxes (91% false). So the tile
+# pass contributes ONLY these classes (empty = all classes, the old flooding behavior).
+TILE_CLASSES = {c.strip() for c in os.environ.get("TILE_CLASSES", "glass insulator").split(",") if c.strip()}
+
+# Per-class detection-confidence FLOOR, applied after merge. Glass stays lenient (high recall — never
+# miss a glass defect); polymer is raised to suppress residual low-confidence false detections.
+CLASS_MIN_CONF = {"polymer insulator": float(os.environ.get("POLYMER_MIN_CONF", "0.20"))}
+
+# Missing-cap classifier models, for --model (A/B). 'current' = the active best.pt.
 _CLS_DIR = RUNS_DIR / "classifier"
 GLASS_MODELS = {
-    "atual":    _CLS_DIR / "glass-insulator_efficientnet_b0" / "best.pt",
+    "current":  _CLS_DIR / "glass-insulator_efficientnet_b0" / "best.pt",
     "FT1":      _CLS_DIR / "glass-insulator_efficientnet_b0_ft" / "best.pt",
     "FT2":      _CLS_DIR / "glass-insulator_efficientnet_b0_ft2" / "best.pt",
     "ft3":      _CLS_DIR / "glass-insulator_efficientnet_b0_ft3" / "best.pt",
@@ -40,42 +82,47 @@ GLASS_MODELS = {
     "baseline": _CLS_DIR / "glass-insulator_efficientnet_b0" / "best.pt.baseline",
 }
 
-# Cores (RGB)
-COLOR_DEFECT = (220, 40, 40)   # vermelho: defeito
-COLOR_OK = (40, 175, 75)       # verde: sem defeito
-COLOR_NONE = (140, 140, 140)   # cinza: localizado / não verificado
+# Colors (RGB)
+COLOR_DEFECT = (220, 40, 40)   # red: defect
+COLOR_OK = (40, 175, 75)       # green: no defect
+COLOR_NONE = (140, 140, 140)   # gray: located / not checked
 
-# Tradução para o usuário (PT-BR). Ajustável conforme a terminologia da equipe.
-DEFECT_PT = {"rust": "ferrugem", "missing-cap": "disco faltando", "bird-nest": "ninho de pássaro"}
-COMPONENT_PT = {
-    "glass insulator": "isolador de vidro",
-    "polymer insulator": "isolador polimérico",
-    "spacer": "espaçador",
-    "stockbridge damper": "amortecedor Stockbridge",
-    "spiral damper": "amortecedor espiral",
-    "sphere": "esfera de sinalização",
-    "tower id plate": "placa de identificação",
-    "yoke": "balancim",
-    "yoke suspension": "balancim de suspensão",
-    "vari-grip": "emenda (vari-grip)",
-    "lightning rod suspension": "suspensão do para-raios",
-    "lightning rod shackle": "manilha do para-raios",
-    "polymer insulator lower shackle": "manilha inferior (polimérico)",
-    "polymer insulator upper shackle": "manilha superior (polimérico)",
-    "polymer insulator tower shackle": "manilha da torre (polimérico)",
-    "glass insulator big shackle": "manilha grande (vidro)",
-    "glass insulator small shackle": "manilha pequena (vidro)",
-    "glass insulator tower shackle": "manilha da torre (vidro)",
+# Engineer feedback (defects the model MISSED) -> collected for retraining
+FEEDBACK_CSV = RUNS_DIR / "feedback.csv"
+FEEDBACK_DIR = RUNS_DIR / "feedback_images"
+FEEDBACK_COLS = ["file", "model_said", "engineer_says", "defect_types", "note"]
+
+# Labels shown to the user (English). Adjustable per the team's terminology.
+DEFECT_LABELS = {"rust": "rust", "missing-cap": "missing cap", "bird-nest": "bird nest"}
+COMPONENT_LABELS = {
+    "glass insulator": "glass insulator",
+    "polymer insulator": "polymer insulator",
+    "spacer": "spacer",
+    "stockbridge damper": "Stockbridge damper",
+    "spiral damper": "spiral damper",
+    "sphere": "marker sphere",
+    "tower id plate": "tower ID plate",
+    "yoke": "yoke",
+    "yoke suspension": "yoke suspension",
+    "vari-grip": "vari-grip",
+    "lightning rod suspension": "lightning rod suspension",
+    "lightning rod shackle": "lightning rod shackle",
+    "polymer insulator lower shackle": "polymer insulator lower shackle",
+    "polymer insulator upper shackle": "polymer insulator upper shackle",
+    "polymer insulator tower shackle": "polymer insulator tower shackle",
+    "glass insulator big shackle": "glass insulator big shackle",
+    "glass insulator small shackle": "glass insulator small shackle",
+    "glass insulator tower shackle": "glass insulator tower shackle",
 }
 
 
-def comp_pt(name: str) -> str:
-    return COMPONENT_PT.get(name, name)
+def comp_label(name: str) -> str:
+    return COMPONENT_LABELS.get(name, name)
 
 
-# --------------------------------------------------------------------------- modelo
+# --------------------------------------------------------------------------- model
 def resolve_detector_weights() -> Path | None:
-    """Modelo do detector: usa DETECTOR_WEIGHTS se setado, senão o best.pt mais recente."""
+    """Detector model: uses DETECTOR_WEIGHTS if set, otherwise the most recent best.pt."""
     env = os.environ.get("DETECTOR_WEIGHTS")
     if env and Path(env).exists():
         return Path(env)
@@ -92,17 +139,17 @@ class Detector:
         self.model = YOLO(str(weights))
 
     def predict(self, image: Image.Image, conf: float):
-        isz = DET_IMGSZ if max(image.size) > 3000 else 1280  # fotos são reduzidas a 2560 antes -> sempre 1280 (prioriza pegar o defeito)
+        isz = DET_IMGSZ if max(image.size) > 3000 else 1280  # photos are downscaled to 2560 first -> always 1280 (prioritizes catching the defect)
         return self.model.predict(image, conf=conf, device=self.device, imgsz=isz, verbose=False)[0]
 
     def detect(self, image: Image.Image, conf: float):
-        """Detecção MULTI-ESCALA -> união das caixas cruas (cls, conf, xyxy).
+        """MULTI-SCALE detection -> union of the raw boxes (cls, conf, xyxy).
 
-        O detector foi treinado em imgsz 640 com recortes fechados, então é hipersensível à
-        escala em panorâmicas de drone: o MESMO isolador aparece em resoluções diferentes
-        conforme o frame (ex.: DJI_0317 só em 1536/2048; DJI_0319 em 1280/2048). Rodar em
-        {1280, 2048} e unir recupera detecções que uma única resolução perde; o classificador
-        (robusto após o fine-tune) filtra os candidatos.
+        The detector was trained at imgsz 640 on tight crops, so it is hypersensitive to
+        scale in drone panoramas: the SAME insulator shows up at different resolutions
+        depending on the frame (e.g.: DJI_0317 only at 1536/2048; DJI_0319 at 1280/2048). Running at
+        {1280, 2048} and merging recovers detections that a single resolution misses; the classifier
+        (robust after fine-tuning) filters the candidates.
         """
         scales = DET_SCALES if max(image.size) >= 2000 else (1280,)
         raw = []
@@ -113,17 +160,48 @@ class Detector:
                        for b in res.boxes)
         return raw
 
+    def tile_detect(self, full: Image.Image, target_wh, conf: float):
+        """SAHI-style: detect on overlapping NATIVE-RES tiles of the full image; boxes are returned in
+        TARGET (analysis-canvas) coordinates so they union cleanly with detect()'s full-frame boxes.
 
-# Estado global (carregado uma vez)
+        Why: a chain that is small in the whole frame (a vertical string deep in a drone panorama) is
+        never boxed by the full-frame pass at any scale/conf. In a native-res tile it FILLS the frame
+        and the detector fires. Cost ≈ (grid + 1) passes — see DET_TILE_* knobs; needs a GPU to be fast.
+        """
+        work = full
+        if max(full.size) > DET_TILE_MAXSIDE:
+            work = full.copy(); work.thumbnail((DET_TILE_MAXSIDE, DET_TILE_MAXSIDE))
+        W, H = work.size
+        sx, sy = target_wh[0] / W, target_wh[1] / H        # map capped-full-res coords -> analysis canvas
+        tile, step = DET_TILE, max(1, int(DET_TILE * (1 - DET_TILE_OVERLAP)))
+        xs = sorted({*range(0, max(1, W - tile) + 1, step), max(0, W - tile)})
+        ys = sorted({*range(0, max(1, H - tile) + 1, step), max(0, H - tile)})
+        raw = []
+        for y0 in ys:
+            for x0 in xs:
+                crop = work.crop((x0, y0, min(x0 + tile, W), min(y0 + tile, H)))
+                res = self.model.predict(crop, conf=conf, device=self.device, imgsz=DET_TILE_IMGSZ, verbose=False)[0]
+                names = res.names
+                for b in res.boxes:
+                    cls = names[int(b.cls)]
+                    if TILE_CLASSES and cls not in TILE_CLASSES:   # tiles recover GLASS chains only -> no polymer tile-FPs
+                        continue
+                    x1, y1, x2, y2 = (float(v) for v in b.xyxy[0].tolist())
+                    raw.append((cls, float(b.conf),
+                                [(x1 + x0) * sx, (y1 + y0) * sy, (x2 + x0) * sx, (y2 + y0) * sy]))
+        return raw
+
+
+# Global state (loaded once)
 _WEIGHTS = resolve_detector_weights()
-# comandos só-informativos (--help/--list-models) não precisam do detector -> resposta rápida
+# info-only commands (--help/--list-models) don't need the detector -> fast response
 _CLI_INFO = any(a in ("--list-models", "--help", "-h") for a in sys.argv)
-DET: Detector | None = None if _CLI_INFO else (Detector(_WEIGHTS, DEVICE) if _WEIGHTS else None)
+DET: Detector | None = None if _CLI_INFO else (Detector(_WEIGHTS, DET_DEVICE) if _WEIGHTS else None)
 JUDGES = Judges(dev=DEVICE)
 
 
 def judges_status() -> str:
-    """Banner técnico (só no painel Avançado)."""
+    """Technical banner (only in the Advanced panel)."""
     have_clf, have_ano, pending = [], [], []
     for det_class, j in ROUTING.items():
         if j.kind == "classifier":
@@ -131,35 +209,45 @@ def judges_status() -> str:
         elif j.kind == "anomaly":
             algo, run = j.best_anomaly()
             (have_ano.append(f"{det_class} [{algo}]") if run is not None else pending.append(det_class))
-    parts = [f"**Detector:** `{_WEIGHTS}`" if _WEIGHTS else "⚠️ Detector ausente."]
+    parts = [f"**Detector:** `{_WEIGHTS}`" if _WEIGHTS else "⚠️ Detector missing."]
     if have_clf:
-        parts.append(f"Verificadores ativos: {', '.join(sorted(have_clf))}")
+        parts.append(f"Active checkers: {', '.join(sorted(have_clf))}")
     if have_ano:
-        parts.append(f"Anomalia ativa: {', '.join(sorted(have_ano))}")
+        parts.append(f"Active anomaly: {', '.join(sorted(have_ano))}")
     if pending:
-        parts.append(f"Pendentes ({len(pending)}): {', '.join(sorted(pending)[:4])}…")
+        parts.append(f"Pending ({len(pending)}): {', '.join(sorted(pending)[:4])}…")
     return "  \n".join(parts)
 
 
-# ------------------------------------------------------------------- situação/anotação
+# ------------------------------------------------------------------- status/annotation
+def _p_defect(det: dict) -> float:
+    """Probability the component is defective = 1 - p(good) (exact when the softmax vector exists)."""
+    pr = det.get("probs")
+    if isinstance(pr, dict) and pr:
+        return 1.0 - float(pr.get("good", 0.0))
+    c = det.get("confidence")
+    return float(c) if det.get("defect") and c is not None else 0.0
+
+
 def user_status(det: dict) -> tuple[tuple[int, int, int], str, bool]:
-    """Situação em linguagem simples -> (cor, texto, é_problema)."""
+    """Plain-language status -> (color, text, is_problem). Recall-favoring: alarms at p_defect >= ALARM_THRESHOLD."""
     j = det.get("judge")
     if j == "classifier":
         if det.get("status"):
-            return COLOR_NONE, "não verificado", False
-        if det.get("defect"):
-            lab = DEFECT_PT.get(det.get("label", ""), det.get("label", ""))
-            c = det.get("confidence")
-            ctxt = f" ({c:.0%})" if isinstance(c, (int, float)) else ""
-            return COLOR_DEFECT, f"DEFEITO: {lab}{ctxt}", True
+            return COLOR_NONE, "not checked", False
+        p = _p_defect(det)
+        if p >= ALARM_THRESHOLD:
+            pr = det.get("probs") or {}
+            label = max((k for k in pr if k != "good"), key=lambda k: pr[k], default=det.get("label", "")) if pr else det.get("label", "")
+            lab = DEFECT_LABELS.get(label, label)
+            return COLOR_DEFECT, f"DEFECT: {lab} ({p:.0%})", True
         return COLOR_OK, "OK", False
     if j == "anomaly":
-        # score de anomalia não é calibrado -> não levanta alarme para o usuário comum
+        # the anomaly score is not calibrated -> does not raise an alarm for the everyday user
         if det.get("status"):
-            return COLOR_NONE, "não verificado", False
+            return COLOR_NONE, "not checked", False
         return COLOR_OK, "OK", False
-    return COLOR_NONE, "localizado", False
+    return COLOR_NONE, "located", False
 
 
 def _row_status(det: dict) -> str:
@@ -168,8 +256,8 @@ def _row_status(det: dict) -> str:
         return "🔴 " + st
     if st == "OK":
         return "✅ OK"
-    if st == "localizado":
-        return "⬜ localizado"
+    if st == "located":
+        return "⬜ located"
     return "➖ " + st
 
 
@@ -192,7 +280,7 @@ def draw(image: Image.Image, dets: list[dict]) -> Image.Image:
         x1, y1, x2, y2 = det["bbox"]
         color, st, _ = user_status(det)
         d.rectangle([x1, y1, x2, y2], outline=color, width=thick)
-        label = f"{comp_pt(det['component'])} — {st}"
+        label = f"{comp_label(det['component'])} — {st}"
         tb = d.textbbox((0, 0), label, font=font)
         tw, th = tb[2] - tb[0], tb[3] - tb[1]
         ty = max(0, y1 - th - 5)
@@ -201,11 +289,11 @@ def draw(image: Image.Image, dets: list[dict]) -> Image.Image:
     return img
 
 
-# -------------------------------------------------------------------------- análise
-# Regra por ESCALA (px): grande=foto aberta->zoom; pequeno+enche=treino->base; minúsculo=sem alarme falso.
-_BASE_PAD = 0.2      # recorte na escala de treino -> folga maior (preserva a base ~70%)
-_ZOOM_PAD = 0.05     # foto aberta -> folga pequena (não dilui o defeito)
-_FRAC_TINY = 0.04    # isolador < 4% da imagem = minúsculo/distante -> avalia sem gerar falso positivo
+# -------------------------------------------------------------------------- analysis
+# Rule by SCALE (px): large=wide photo->zoom; small+fills frame=training->base; tiny=no false alarm.
+_BASE_PAD = 0.2      # crop at training scale -> larger margin (preserves the ~70% base)
+_ZOOM_PAD = 0.05     # wide photo -> small margin (does not dilute the defect)
+_FRAC_TINY = 0.04    # insulator < 4% of the image = tiny/distant -> assess without generating a false positive
 
 
 def _pad_box(xy, W, H, m):
@@ -219,7 +307,7 @@ def _overlap(a, b):
 
 
 def _merge_same_class(items):
-    """Une caixas sobrepostas do MESMO componente (ex.: cadeia de isolador detectada em pedaços)."""
+    """Merges overlapping boxes of the SAME component (e.g.: an insulator string detected in pieces)."""
     from collections import defaultdict
     by = defaultdict(list)
     for cls, conf, xy in items:
@@ -250,11 +338,11 @@ def _merge_same_class(items):
     return out
 
 
-_TILE_MIN = 450  # fatia médios/grandes (acha disco faltando); minúsculos não (evita falso positivo)
+_TILE_MIN = 450  # tile medium/large ones (finds missing cap); tiny ones not (avoids false positive)
 
 
 def _tiles(crop, fracs=((0.5, 0.25), (0.34, 0.17))):
-    """Gera segmentos sobrepostos do recorte (p/ dar resolução a cada disco)."""
+    """Generates overlapping segments of the crop (to give resolution to each cap)."""
     w, h = crop.size
     out = []
     for frac, sfrac in fracs:
@@ -275,50 +363,51 @@ def _tiles(crop, fracs=((0.5, 0.25), (0.34, 0.17))):
 
 
 def _judge_component(cls, xy, img, W, H):
-    """Adaptativo: recorte que ENCHE o quadro (treino) usa a base; foto ABERTA aplica zoom (fatiamento).
+    """Adaptive: a crop that FILLS the frame (training) uses the base; a WIDE photo applies zoom (tiling).
 
-    Preserva o desempenho dos dados de treino como base, e só "dá zoom" quando o isolador é pequeno
-    no quadro (foto de drone aberta) — onde a falha precisa ser ampliada pra aparecer.
+    Preserves the training-data performance as a base, and only "zooms in" when the insulator is small
+    in the frame (a wide drone photo) — where the fault needs to be magnified to show up.
     """
     if cls != "glass insulator":
         return JUDGES.judge(cls, img.crop(tuple(_pad_box(xy, W, H, _BASE_PAD))))
     bw, bh = xy[2] - xy[0], xy[3] - xy[1]
-    if min(bw, bh) >= _TILE_MIN:
-        # GRANDE em px (foto aberta de alta-res) -> ZOOM: folga pequena + fatiamento
+    if max(bw, bh) >= _TILE_MIN:   # LONG in px (tile even a thin string) -> ZOOM: small margin + tiling
         crop = img.crop(tuple(_pad_box(xy, W, H, _ZOOM_PAD)))
         verdicts = [JUDGES.judge(cls, t) for t in _tiles(crop)]
         verdicts.append(JUDGES.judge(cls, crop))
-        defects = [v for v in verdicts if v.get("defect")]
-        if defects:
-            return max(defects, key=lambda v: v.get("confidence", 0.0))
-        ok = [v for v in verdicts if "confidence" in v]
-        return max(ok, key=lambda v: v.get("confidence", 0.0)) if ok else verdicts[-1]
-    # pequeno: escala de treino (enche razoável) -> BASE (folga 0.2); minúsculo/distante -> folga pequena
+        return max(verdicts, key=_p_defect)   # most-defective tile wins (recall-favoring)
+    # small: training scale (fills reasonably) -> BASE (margin 0.2); tiny/distant -> small margin
     pad = _BASE_PAD if (bw * bh) / float(max(W * H, 1)) >= _FRAC_TINY else _ZOOM_PAD
     return JUDGES.judge(cls, img.crop(tuple(_pad_box(xy, W, H, pad))))
 
 
 def analyze(image: Image.Image | None, conf: float = CONF_DEFAULT):
-    """Função central da GUI. Retorna (imagem anotada, linhas da tabela, resumo)."""
+    """Core GUI function. Returns (annotated image, table rows, summary)."""
     if image is None:
-        return None, [], "Envie uma foto e clique em **Analisar foto**."
+        return None, [], "Upload a photo and click **Analyze**."
     if DET is None:
-        return image, [], "⚠️ Modelo de detecção não encontrado nesta máquina."
+        return image, [], "⚠️ Detection model not found on this machine."
     try:
         pil = image.convert("RGB")
-        if max(pil.size) > 2560:  # reduz foto aberta -> foto única igual ao lote (faz o verificador pegar o defeito do V)
+        src = pil  # keep the FULL-RES source for tiling (the 2560 downscale hides small-in-frame chains)
+        if max(pil.size) > 2560:  # downscale a wide photo -> a single photo like the batch (makes the checker catch the V's defect)
             pil = pil.copy(); pil.thumbnail((2560, 2560))
         W, H = pil.size
-        raw = DET.detect(pil, float(conf))  # multi-escala (acha isoladores que uma única resolução perde)
+        raw = DET.detect(pil, float(conf))  # multi-scale (finds insulators that a single resolution misses)
+        if DET_TILED:                       # + native-res tiles -> recover vertical chains the full frame never boxes
+            raw += DET.tile_detect(src, (W, H), DET_TILE_CONF)
         merged = _merge_same_class(raw)
+        if ANALYSIS_CLASSES:                # show ONLY insulators -> drop shackle/damper/hardware clutter
+            merged = [m for m in merged if m[0] in ANALYSIS_CLASSES]
+        merged = [m for m in merged if m[1] >= CLASS_MIN_CONF.get(m[0], 0.0)]  # per-class conf floor (polymer precision)
 
         if not merged:
-            # detector não localizou componente -> NÃO inventa defeito na imagem inteira
-            # (gerava falso alarme em paisagem/torre distante, ex. DJI_0566). Reporta honesto.
-            summary = ("## ⚠️ Não localizei um isolador com clareza\n"
-                       "Não consegui localizar componentes nesta foto (provavelmente **muito distante / "
-                       "panorâmica**). **Não avaliei** — revise manualmente.  \n"
-                       "💡 Dica: enquadre a **cadeia de isoladores** mais de perto.")
+            # the detector located no component -> does NOT invent a defect on the whole image
+            # (it used to false-alarm on landscape/distant tower, e.g. DJI_0566). Reports honestly.
+            summary = ("## ⚠️ No insulator clearly located\n"
+                       "Couldn't locate components in this photo (probably **too far / "
+                       "panoramic**). **Not assessed** — review manually.  \n"
+                       "💡 Tip: frame the **insulator string** closer.")
             return pil, [], summary
 
         dets, rows, n_def = [], [], 0
@@ -330,24 +419,24 @@ def analyze(image: Image.Image | None, conf: float = CONF_DEFAULT):
             det = {"component": cls, "det_conf": conf_, "bbox": [round(v, 1) for v in xy], **verdict}
             dets.append(det)
             n_def += user_status(det)[2]
-            rows.append([comp_pt(cls), _row_status(det), f"{conf_:.0%}"])
+            rows.append([comp_label(cls), _row_status(det), f"{conf_:.0%}"])
         annotated = draw(pil, dets)
         if n_def:
-            summary = (f"## 🔴 {n_def} defeito(s) encontrado(s)\n"
-                       f"em {len(dets)} componente(s) analisado(s). Veja os itens em **vermelho**.")
+            summary = (f"## 🔴 {n_def} defect(s) found\n"
+                       f"across {len(dets)} component(s) analyzed. See the items in **red**.")
         else:
-            summary = (f"## ✅ Nenhum defeito encontrado\n"
-                       f"{len(dets)} componente(s) analisado(s) — todos OK.")
+            summary = (f"## ✅ No defects found\n"
+                       f"{len(dets)} component(s) analyzed — all OK.")
         return annotated, rows, summary
     except Exception:
         traceback.print_exc()
-        return image, [], "❌ Não consegui analisar esta imagem. Tente outra foto."
+        return image, [], "❌ Couldn't analyze this image. Try another photo."
 
 
 def reload_model():
     global _WEIGHTS, DET
     _WEIGHTS = resolve_detector_weights()
-    DET = Detector(_WEIGHTS, DEVICE) if _WEIGHTS else None
+    DET = Detector(_WEIGHTS, DET_DEVICE) if _WEIGHTS else None
     return judges_status()
 
 
@@ -360,10 +449,10 @@ def _list_images(folder: str) -> list[str]:
 
 
 def analyze_batch(files, folder: str = "", conf: float = CONF_DEFAULT):
-    """Processa muitas imagens (uma a uma, sem estourar memória) separando defeituosas de saudáveis.
+    """Processes many images (one at a time, without blowing up memory) separating defective from healthy.
 
-    Generator: rende resultados parciais (streaming) e salva um relatório CSV completo. Lê de uma
-    PASTA no disco (recomendado p/ milhares) ou de arquivos enviados (poucos).
+    Generator: yields partial results (streaming) and saves a complete CSV report. Reads from a
+    FOLDER on disk (recommended for thousands) or from uploaded files (a few).
     """
     import csv
     import gc
@@ -374,57 +463,57 @@ def analyze_batch(files, folder: str = "", conf: float = CONF_DEFAULT):
     else:
         paths = [str(f) for f in files] if files else []
     if not paths:
-        yield ("Informe a **pasta** com as fotos (recomendado para muitas) ou envie arquivos.", [], None, None, None)
+        yield ("Provide the **folder** with the photos (recommended for many) or upload files.", [], None, None, None)
         return
 
     total = len(paths)
-    out_dir = RUNS_DIR / "ultimo_lote_anotado"      # cada foto anotada é salva aqui (vê todas)
+    out_dir = RUNS_DIR / "last_batch_annotated"      # each annotated photo is saved here (see them all)
     shutil.rmtree(out_dir, ignore_errors=True)
     out_dir.mkdir(parents=True, exist_ok=True)
-    report = RUNS_DIR / "ultimo_relatorio_lote.csv"
-    GALLERY_UI = 300                                # quantas mostrar na galeria (todas ficam no disco)
+    report = RUNS_DIR / "batch_report.csv"
+    GALLERY_UI = 300                                # how many to show in the gallery (all stay on disk)
     n_bad = n_ok = n_err = 0
     defect_rows, gal_bad, gal_ok = [], [], []
     fh = open(report, "w", newline="", encoding="utf-8-sig")
     writer = csv.writer(fh)
-    writer.writerow(["arquivo", "situacao", "defeitos"])
+    writer.writerow(["file", "status", "defects"])
     try:
         for i, path in enumerate(paths, 1):
             name = os.path.basename(path)
             try:
                 img = Image.open(path).convert("RGB")
-                if max(img.size) > 2560:           # downscale fotos gigantes (memória + velocidade)
-                    img.thumbnail((2560, 2560))
+                # NOTE: do NOT pre-downscale — analyze() shrinks its own canvas to 2560 but tiles the
+                # FULL-RES source; pre-shrinking here would cripple tiled recovery of small-in-frame chains.
                 annotated, rows, _ = analyze(img, conf)
-                defects = [f"{r[0]}: {r[1].replace('🔴 DEFEITO: ', '')}" for r in rows if "🔴" in str(r[1])]
-                outp = out_dir / f"{i:05d}_{Path(name).stem}.jpg"   # salva a foto ANOTADA
+                defects = [f"{r[0]}: {r[1].replace('🔴 DEFECT: ', '')}" for r in rows if "🔴" in str(r[1])]
+                outp = out_dir / f"{i:05d}_{Path(name).stem}.jpg"   # saves the ANNOTATED photo
                 (annotated if annotated is not None else img).convert("RGB").save(outp, quality=85)
                 if defects:
                     n_bad += 1
-                    defect_rows.append([name, "🔴 Defeito", ", ".join(defects)])
+                    defect_rows.append([name, "🔴 Defect", ", ".join(defects)])
                     if len(gal_bad) < GALLERY_UI:
                         gal_bad.append((str(outp), f"🔴 {name} — {', '.join(defects)}"))
-                    writer.writerow([name, "Defeito", "; ".join(defects)])
+                    writer.writerow([name, "Defect", "; ".join(defects)])
                 else:
                     n_ok += 1
                     if len(gal_ok) < GALLERY_UI:
                         gal_ok.append((str(outp), f"✅ {name}"))
-                    writer.writerow([name, "Saudavel", ""])
+                    writer.writerow([name, "Healthy", ""])
                 del img, annotated
             except Exception as e:
                 n_err += 1
-                writer.writerow([name, "Erro", type(e).__name__])
-            if i % 50 == 0 or i == total:          # streaming + libera memória periodicamente
+                writer.writerow([name, "Error", type(e).__name__])
+            if i % 50 == 0 or i == total:          # streaming + frees memory periodically
                 gc.collect(); fh.flush()
-                head = (f"### Processando… {i}/{total}  \n"
-                        f"🔴 {n_bad} com defeito · ✅ {n_ok} saudáveis"
-                        + (f" · ⚠️ {n_err} não lidas" if n_err else ""))
+                head = (f"### Processing… {i}/{total}  \n"
+                        f"🔴 {n_bad} with defect · ✅ {n_ok} healthy"
+                        + (f" · ⚠️ {n_err} unreadable" if n_err else ""))
                 yield head, defect_rows, gal_bad[:GALLERY_UI], None, None
     finally:
         fh.close()
-    gallery = (gal_bad + gal_ok)[:GALLERY_UI]       # defeituosas primeiro, depois saudáveis
+    gallery = (gal_bad + gal_ok)[:GALLERY_UI]       # defective first, then healthy
     import zipfile
-    zip_path = str(RUNS_DIR / "imagens_processadas.zip")   # ZIP de TODAS as fotos anotadas (defeito + saudáveis)
+    zip_path = str(RUNS_DIR / "processed_images.zip")   # ZIP of ALL annotated photos (defect + healthy)
     annotated_files = sorted(out_dir.glob("*.jpg"))
     if annotated_files:
         with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
@@ -435,22 +524,22 @@ def analyze_batch(files, folder: str = "", conf: float = CONF_DEFAULT):
                     pass
     else:
         zip_path = None
-    extra = (f"  \n🖼️ {total} fotos anotadas salvas em `{out_dir}` — "
-             f"use **📥 Download** para baixar **todas** (zip).")
+    extra = (f"  \n🖼️ {total} annotated photos saved in `{out_dir}` — "
+             f"use **📥 Download** to download **all** (zip).")
     if total > GALLERY_UI:
-        extra += f" A galeria mostra {GALLERY_UI} (defeituosas primeiro)."
-    head = (f"## ✅ Concluído — {total} imagens analisadas\n"
-            f"🔴 **{n_bad} com defeito** · ✅ {n_ok} saudáveis"
-            + (f" · ⚠️ {n_err} não lidas" if n_err else "") + extra)
+        extra += f" The gallery shows {GALLERY_UI} (defective first)."
+    head = (f"## ✅ Done — {total} images analyzed\n"
+            f"🔴 **{n_bad} with defect** · ✅ {n_ok} healthy"
+            + (f" · ⚠️ {n_err} unreadable" if n_err else "") + extra)
     yield head, defect_rows, gallery, str(report), zip_path
 
 
 def _whatsapp_jpg(pil_img, name="inspecao"):
-    """Versão leve (reduzida + comprimida) da imagem anotada, pra compartilhar no WhatsApp."""
+    """Lightweight version (downscaled + compressed) of the annotated image, to share on WhatsApp."""
     import re
     import tempfile
     out = pil_img.convert("RGB").copy()
-    out.thumbnail((1600, 1600))                      # reduz o lado maior p/ 1600px
+    out.thumbnail((1600, 1600))                      # downscale the longer side to 1600px
     safe = re.sub(r"[^\w.-]", "_", str(name))[:60]
     p = os.path.join(tempfile.gettempdir(), f"{safe}_inspecao.jpg")
     out.save(p, quality=80, optimize=True)           # ~150-400 KB
@@ -458,29 +547,29 @@ def _whatsapp_jpg(pil_img, name="inspecao"):
 
 
 def analyze_smart(files, folder: str = "", conf: float = CONF_DEFAULT):
-    """Inteligente: 1 foto -> análise detalhada; várias fotos / pasta -> lote. Mesmo botão.
+    """Smart: 1 photo -> detailed analysis; several photos / folder -> batch. Same button.
 
-    Saídas: (resumo, tabela, galeria, csv, arquivo-p/-baixar).
+    Outputs: (summary, table, gallery, csv, file-to-download).
     """
     if folder and folder.strip():
         paths = _list_images(folder.strip())
     else:
         paths = [str(f) for f in files] if files else []
     if not paths:
-        yield "Envie uma foto, várias fotos, ou informe uma pasta.", [], None, None, None
+        yield "Upload a photo, several photos, or provide a folder.", [], None, None, None
         return
-    if len(paths) == 1:                      # uma só -> análise detalhada da foto
+    if len(paths) == 1:                      # only one -> detailed analysis of the photo
         try:
             img = Image.open(paths[0]).convert("RGB")
         except Exception:
-            yield "❌ Não consegui abrir a imagem.", [], None, None, None
+            yield "❌ Couldn't open the image.", [], None, None, None
             return
         annotated, rows, summary = analyze(img, conf)
         gallery = [(annotated, os.path.basename(paths[0]))] if annotated is not None else None
         dl = _whatsapp_jpg(annotated, Path(paths[0]).stem) if annotated is not None else None
         yield summary, rows, gallery, None, dl
         return
-    yield from analyze_batch(paths, "", conf)  # várias -> lote (streaming + CSV + zip)
+    yield from analyze_batch(paths, "", conf)  # several -> batch (streaming + CSV + zip)
 
 
 # ------------------------------------------------------------------------------ UI
@@ -496,63 +585,109 @@ def _example_images(n: int = 6) -> list[str]:
     return out
 
 
+def save_feedback(file_path, defect_types, note):
+    """Engineer reports a defect the model MISSED (photo shown as normal) -> logged for retraining."""
+    import csv
+    import shutil
+    if not file_path:
+        return "⚠️ Add the photo with the missed defect first."
+    FEEDBACK_DIR.mkdir(parents=True, exist_ok=True)
+    name = os.path.basename(str(file_path))
+    try:
+        shutil.copy(str(file_path), FEEDBACK_DIR / name)        # keep the image for retraining
+    except Exception:
+        pass
+    is_new = not FEEDBACK_CSV.exists()
+    with open(FEEDBACK_CSV, "a", newline="", encoding="utf-8-sig") as f:
+        w = csv.DictWriter(f, fieldnames=FEEDBACK_COLS)
+        if is_new:
+            w.writeheader()
+        w.writerow({"file": name, "model_said": "OK (normal)", "engineer_says": "defect",
+                    "defect_types": ", ".join(defect_types or []),
+                    "note": (note or "").replace("\n", " ").strip()})
+    n = sum(1 for _ in open(FEEDBACK_CSV, encoding="utf-8-sig")) - 1
+    return f"✅ Saved ({n} correction(s) logged in `feedback.csv`). The photo is kept for retraining."
+
+
+def set_alarm(v):
+    global ALARM_THRESHOLD
+    ALARM_THRESHOLD = float(v)
+    return f"Alarm threshold = **{ALARM_THRESHOLD:.2f}** (lower = catch more defects, more false positives)"
+
+
 def build_ui():
     import gradio as gr
 
     from src.gui import review
 
-    with gr.Blocks(title="Inspeção de Isoladores", theme=gr.themes.Soft()) as demo:
+    with gr.Blocks(title="Insulator Inspection", theme=gr.themes.Soft()) as demo:
         gr.Markdown(
-            "# 🔌 Inspeção de Cadeias de Isoladores\n"
-            "Envie **uma foto** (análise detalhada) ou **várias fotos / uma pasta** (lote) — "
-            "o app detecta sozinho. Procura **disco faltando, ferrugem e ninho de pássaro**."
+            "# 🔌 Insulator String Inspection\n"
+            "Upload **one photo** (detailed analysis) or **several photos / a folder** (batch) — "
+            "the app detects automatically. Looks for **missing cap, rust and bird nest**."
         )
         with gr.Tabs():
-            with gr.Tab("🔍 Análise"):
+            with gr.Tab("🔍 Analysis"):
                 with gr.Row():
                     with gr.Column(scale=4):
                         inp = gr.File(file_count="multiple", file_types=["image"], type="filepath",
-                                      label="📷 Foto(s) — arraste uma ou várias")
-                        folder = gr.Textbox(label="📂 …ou uma pasta no computador (para muitas fotos)",
-                                            placeholder="C:\\inspecoes\\torre_123")
-                        btn = gr.Button("🔍 Analisar", variant="primary", size="lg")
+                                      label="📷 Photo(s) — drag one or several")
+                        folder = gr.Textbox(label="📂 …or a folder on the computer (for many photos)",
+                                            placeholder="C:\\inspections\\tower_123")
+                        btn = gr.Button("🔍 Analyze", variant="primary", size="lg")
                     with gr.Column(scale=6):
-                        out_sum = gr.Markdown("Envie foto(s) ou informe uma pasta e clique em **Analisar**.")
-                        out_gal = gr.Gallery(label="🖼️ Fotos analisadas — 🔴 defeito / ✅ normal (clique p/ ampliar)",
+                        out_sum = gr.Markdown("Upload photo(s) or provide a folder and click **Analyze**.")
+                        out_gal = gr.Gallery(label="🖼️ Analyzed photos — 🔴 defect / ✅ normal (click to enlarge)",
                                              columns=3, height=520, object_fit="contain")
                         out_dl = gr.DownloadButton("📥 Download", variant="secondary")
-                        out_tbl = gr.Dataframe(headers=["Item", "Situação", "Detalhe"],
-                                               datatype=["str", "str", "str"], label="Detalhes", wrap=True)
-                        out_csv = gr.File(label="📄 Planilha (CSV) — registro opcional", interactive=False)
+                        out_tbl = gr.Dataframe(headers=["Item", "Status", "Detail"],
+                                               datatype=["str", "str", "str"], label="Details", wrap=True)
+                        out_csv = gr.File(label="📄 Spreadsheet (CSV) — optional record", interactive=False)
 
-                gr.Markdown("**Legenda:**  🔴 defeito   ·   ✅ sem defeito   ·   ⬜ componente localizado")
+                gr.Markdown("**Legend:**  🔴 defect   ·   ✅ no defect   ·   ⬜ component located  ·  "
+                            "_high-recall mode: flags generously — review and dismiss the false alarms_")
 
-                with gr.Accordion("⚙️ Avançado (técnico)", open=False):
+                with gr.Accordion("✍️ Report a missed defect (the model marked it normal)", open=False):
+                    gr.Markdown("See a defect the app **missed**? Add that photo here — it is logged "
+                                "(with the image) and used to **improve the model**.")
+                    fb_img = gr.File(file_types=["image"], type="filepath", label="📷 Photo with the missed defect")
+                    fb_type = gr.CheckboxGroup(["missing cap", "missing disc", "rust", "bird nest", "other"],
+                                               label="Defect type")
+                    fb_note = gr.Textbox(label="Note (optional — where on the chain)")
+                    fb_save = gr.Button("💾 Save correction (feedback)", variant="primary")
+                    fb_msg = gr.Markdown()
+
+                with gr.Accordion("⚙️ Advanced (technical)", open=False):
                     conf = gr.Slider(0.05, 0.95, value=CONF_DEFAULT, step=0.05,
-                                     label="Sensibilidade do detector (padrão recomendado: 0.15)")
-                    reload_btn = gr.Button("♻️ Recarregar modelo")
+                                     label="Detector sensitivity — lower catches more insulators (more false positives). Deploy: 0.10")
+                    alarm = gr.Slider(0.05, 0.90, value=ALARM_THRESHOLD, step=0.05,
+                                      label="Defect alarm threshold (p_defect) — lower catches more defects (more false positives). Deploy: 0.15")
+                    alarm_msg = gr.Markdown()
+                    reload_btn = gr.Button("♻️ Reload model")
                     status = gr.Markdown(judges_status())
 
                 btn.click(analyze_smart, inputs=[inp, folder, conf],
                           outputs=[out_sum, out_tbl, out_gal, out_csv, out_dl])
                 reload_btn.click(reload_model, outputs=status)
+                alarm.change(set_alarm, inputs=alarm, outputs=alarm_msg)
+                fb_save.click(save_feedback, inputs=[fb_img, fb_type, fb_note], outputs=fb_msg)
 
-            with gr.Tab("📋 Revisão das fotos reais"):
+            with gr.Tab("📋 Review of real photos"):
                 review.build_review_tab(gr)
     return demo
 
 
 def _print_models() -> None:
     import filecmp
-    atual = GLASS_MODELS["atual"]
-    print("Modelos do classificador de disco-faltando (use com  --model NOME):\n")
+    current = GLASS_MODELS["current"]
+    print("Missing-cap classifier models (use with  --model NAME):\n")
     for name, path in GLASS_MODELS.items():
-        status = "ok   " if path.exists() else "FALTA"
+        status = "ok   " if path.exists() else "MISSING"
         try:
-            same = path.exists() and atual.exists() and filecmp.cmp(str(path), str(atual), shallow=False)
+            same = path.exists() and current.exists() and filecmp.cmp(str(path), str(current), shallow=False)
         except OSError:
             same = False
-        tag = "  <-- carregado agora (best.pt)" if same and name != "atual" else ""
+        tag = "  <-- loaded now (best.pt)" if same and name != "current" else ""
         print(f"  {name:9} [{status}]  {path}{tag}")
 
 
@@ -563,13 +698,13 @@ def main():
 
     ap = argparse.ArgumentParser(
         prog="python -m src.gui.app",
-        description="GUI de inspeção de cadeias de isoladores (detector YOLO + classificadores de defeito).",
-        epilog="exemplos:  python -m src.gui.app --model ft3   |   python -m src.gui.app --list-models",
+        description="Insulator-string inspection GUI (YOLO detector + defect classifiers).",
+        epilog="examples:  python -m src.gui.app --model ft3   |   python -m src.gui.app --list-models",
     )
-    ap.add_argument("--model", default="atual", choices=list(GLASS_MODELS),
-                    help="classificador de disco-faltando a usar (default: atual). Veja --list-models.")
+    ap.add_argument("--model", default="current", choices=list(GLASS_MODELS),
+                    help="missing-cap classifier to use (default: current). See --list-models.")
     ap.add_argument("--list-models", action="store_true",
-                    help="lista os modelos de disco-faltando disponíveis (com qual está ativo) e sai")
+                    help="list available missing-cap models (showing which is active) and exit")
     args = ap.parse_args()
 
     if args.list_models:
@@ -578,14 +713,14 @@ def main():
 
     ckpt = GLASS_MODELS[args.model]
     if not ckpt.exists():
-        raise SystemExit(f"[--model {args.model}] checkpoint não encontrado: {ckpt}")
+        raise SystemExit(f"[--model {args.model}] checkpoint not found: {ckpt}")
     routing.set_classifier_ckpt("glass-insulator", ckpt)
-    print(f"[modelo glass] --model {args.model}  ->  {ckpt}")
+    print(f"[glass model] --model {args.model}  ->  {ckpt}")
 
     demo = build_ui()
-    demo.queue()  # necessário para o streaming do lote
+    demo.queue()  # required for batch streaming
     demo.launch(server_name="127.0.0.1", server_port=PORT, inbrowser=False, show_error=True,
-                allowed_paths=[str(RUNS_DIR)])  # permite a galeria servir as fotos anotadas do disco
+                allowed_paths=[str(RUNS_DIR)])  # lets the gallery serve the annotated photos from disk
 
 
 if __name__ == "__main__":

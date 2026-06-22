@@ -1,8 +1,8 @@
-"""Calibração de confiança — para que o número de confiança signifique algo ao inspetor.
+"""Confidence calibration — so the confidence number means something to the inspector.
 
-Temperature scaling (Guo et al., 2017): aprende um único escalar T que divide os logits
-antes do softmax, minimizando a NLL no conjunto de validação. Não muda a acurácia (a ordem
-dos logits é preservada), só calibra as probabilidades.
+Temperature scaling (Guo et al., 2017): learns a single scalar T that divides the logits
+before the softmax, minimizing the NLL on the validation set. It does not change accuracy (the
+order of the logits is preserved), it only calibrates the probabilities.
 """
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ import torch.nn.functional as F
 
 
 class TemperatureScaler:
-    """Aprende e aplica um escalar de temperatura sobre logits."""
+    """Learns and applies a temperature scalar over logits."""
 
     def __init__(self) -> None:
         self.temperature: float = 1.0
@@ -45,7 +45,7 @@ class TemperatureScaler:
 
 
 def expected_calibration_error(probs: np.ndarray, labels: np.ndarray, n_bins: int = 15) -> float:
-    """ECE: erro médio (ponderado) entre confiança e acurácia, em bins de confiança."""
+    """ECE: average (weighted) error between confidence and accuracy, across confidence bins."""
     probs = np.asarray(probs)
     labels = np.asarray(labels)
     conf = probs.max(1)
@@ -77,10 +77,10 @@ def reliability_diagram(probs: np.ndarray, labels: np.ndarray, path: Path, n_bin
             accs.append(correct[m].mean())
     ece = expected_calibration_error(probs, labels, n_bins)
     fig, ax = plt.subplots(figsize=(5, 5))
-    ax.plot([0, 1], [0, 1], "--", color="gray", label="perfeito")
-    ax.plot(centers, accs, "o-", label="modelo")
-    ax.set_xlabel("confiança média")
-    ax.set_ylabel("acurácia")
+    ax.plot([0, 1], [0, 1], "--", color="gray", label="perfect")
+    ax.plot(centers, accs, "o-", label="model")
+    ax.set_xlabel("mean confidence")
+    ax.set_ylabel("accuracy")
     ax.set_title(f"{title} (ECE={ece:.3f})")
     ax.set_xlim(0, 1)
     ax.set_ylim(0, 1)

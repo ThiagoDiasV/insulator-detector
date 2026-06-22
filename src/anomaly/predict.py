@@ -1,7 +1,7 @@
-"""Inferência de um modelo de anomalia treinado (Anomalib): pontua um recorte.
+"""Inference with a trained anomaly model (Anomalib): scores a crop.
 
-Bloco reutilizado pelo pipeline (Fase 4). Carrega o checkpoint Lightning salvo pelo Engine
-e devolve a pontuação de anomalia (pred_score) — e, opcionalmente, o heatmap (anomaly_map).
+Block reused by the pipeline (Phase 4). Loads the Lightning checkpoint saved by the Engine
+and returns the anomaly score (pred_score) — and, optionally, the heatmap (anomaly_map).
 """
 from __future__ import annotations
 
@@ -28,8 +28,8 @@ def _model_class(algo: str):
 def find_ckpt(run_dir: Path) -> Path:
     cks = sorted(Path(run_dir).rglob("model.ckpt"))
     if not cks:
-        raise FileNotFoundError(f"Nenhum model.ckpt em {run_dir}")
-    return cks[-1]  # versão mais recente (vN)
+        raise FileNotFoundError(f"No model.ckpt in {run_dir}")
+    return cks[-1]  # most recent version (vN)
 
 
 @dataclass

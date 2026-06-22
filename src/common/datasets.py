@@ -1,11 +1,11 @@
-"""Datasets de recortes para classificação supervisionada de defeitos.
+"""Crop datasets for supervised defect classification.
 
-Cada "componente" tem suas próprias classes. Os nomes das pastas de rótulo NÃO são
-consistentes no dataset original (ex.: o upper-shackle usa `corrosão`/`normal` no train
-mas `rust`/`good` no val) — então normalizamos via `label_map` para um conjunto canônico.
+Each "component" has its own classes. The label folder names are NOT consistent
+in the original dataset (e.g.: upper-shackle uses `corrosão`/`normal` in train
+but `rust`/`good` in val) — so we normalize via `label_map` to a canonical set.
 
-A varredura de arquivos é separada do `Dataset` para que o módulo de splits possa
-reorganizar as amostras (split por frame, anti-leakage) sem reabrir o disco.
+The file scan is decoupled from the `Dataset` so that the splits module can
+reorganize the samples (per-frame split, anti-leakage) without re-reading the disk.
 """
 from __future__ import annotations
 
@@ -19,26 +19,26 @@ from torch.utils.data import Dataset
 from .config import SUPERVISED_DIR
 
 IMG_EXTS = {".jpg", ".jpeg", ".png", ".bmp"}
-# Frame único = data + nº do DJI. O contador DJI reinicia por voo/cartão, então o nº
-# sozinho NÃO identifica o frame — a data é obrigatória para agrupar corretamente.
+# A unique frame = date + DJI number. The DJI counter resets per flight/card, so the
+# number alone does NOT identify the frame — the date is required to group correctly.
 _FRAME_RE = re.compile(r"(\d{2}-\d{2}-\d{4})[_ ]?DJI[_-]?(\d+)", re.IGNORECASE)
 _DJI_RE = re.compile(r"DJI[_-]?(\d+)", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
 class ComponentSpec:
-    """Define um classificador por componente: pasta, classes canônicas e o mapa de rótulos."""
+    """Defines a per-component classifier: folder, canonical classes and the label map."""
 
     name: str
     folder: str
-    classes: tuple[str, ...]  # ordem importa: índice 0..N; defeito != 'good'
+    classes: tuple[str, ...]  # order matters: index 0..N; defect != 'good'
     label_map: dict[str, str] = field(default_factory=dict)
 
     def canonical(self, folder_label: str) -> str:
         return self.label_map.get(folder_label, folder_label)
 
 
-# Componentes com dados balanceados o suficiente para a rota SUPERVISIONADA.
+# Components with balanced enough data for the SUPERVISED route.
 SUPERVISED_COMPONENTS: dict[str, ComponentSpec] = {
     "glass-insulator": ComponentSpec(
         name="glass-insulator",
@@ -70,9 +70,9 @@ SUPERVISED_COMPONENTS: dict[str, ComponentSpec] = {
 
 
 def parse_frame_group(filename: str) -> str:
-    """Chave de agrupamento anti-leakage: o frame de voo (data + DJI_xxxx).
+    """Anti-leakage grouping key: the flight frame (date + DJI_xxxx).
 
-    Recortes do mesmo frame são quase-duplicatas e não podem cruzar train/val.
+    Crops from the same frame are near-duplicates and must not cross train/val.
     """
     m = _FRAME_RE.search(filename)
     if m:
@@ -92,36 +92,36 @@ def get_spec(component: str | ComponentSpec) -> ComponentSpec:
     if isinstance(component, ComponentSpec):
         return component
     if component not in SUPERVISED_COMPONENTS:
-        raise KeyError(f"Componente desconhecido: {component}")
+        raise KeyError(f"Unknown component: {component}")
     return SUPERVISED_COMPONENTS[component]
 
 
 def scan_split(component: str | ComponentSpec, split: str) -> list[Sample]:
-    """Varre uma pasta de split oficial (`train`/`val`) e devolve as amostras rotuladas."""
+    """Scan an official split folder (`train`/`val`) and return the labeled samples."""
     spec = get_spec(component)
     split_dir = SUPERVISED_DIR / spec.folder / split
     if not split_dir.is_dir():
-        raise FileNotFoundError(f"Split não encontrado: {split_dir}")
+        raise FileNotFoundError(f"Split not found: {split_dir}")
     cls_to_idx = {c: i for i, c in enumerate(spec.classes)}
     samples: list[Sample] = []
     for label_dir in sorted(p for p in split_dir.iterdir() if p.is_dir()):
         canon = spec.canonical(label_dir.name)
         if canon not in cls_to_idx:
             raise ValueError(
-                f"Rótulo '{label_dir.name}' -> '{canon}' não está em classes={spec.classes} "
-                f"para o componente {spec.name}"
+                f"Label '{label_dir.name}' -> '{canon}' is not in classes={spec.classes} "
+                f"for component {spec.name}"
             )
         idx = cls_to_idx[canon]
         for f in label_dir.iterdir():
             if f.suffix.lower() in IMG_EXTS:
                 samples.append(Sample(path=f, label=idx, group=parse_frame_group(f.name)))
     if not samples:
-        raise ValueError(f"Nenhuma imagem encontrada em {split_dir}")
+        raise ValueError(f"No image found in {split_dir}")
     return samples
 
 
 class CropDataset(Dataset):
-    """Dataset apoiado por uma lista de `Sample` já varrida (desacoplado do disco)."""
+    """Dataset backed by an already-scanned list of `Sample` (decoupled from disk)."""
 
     def __init__(self, samples: list[Sample], classes: tuple[str, ...], transform=None):
         self.samples = samples

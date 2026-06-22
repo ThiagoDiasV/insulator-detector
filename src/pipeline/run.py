@@ -1,13 +1,13 @@
-"""Pipeline end-to-end (Fase 4) — fluxo tipo Scopito.
+"""End-to-end pipeline (Phase 4) — Scopito-style flow.
 
-    imagem de drone -> [detector YOLO] localiza componentes -> recorta
-                    -> [roteamento] cada recorte vai ao juiz certo
-                    -> classificador (defeito supervisionado) OU anomalia (score)
-                    -> relatório (componente, bbox, defeito, confiança)
+    drone image -> [YOLO detector] locates components -> crops
+                -> [routing] each crop goes to the right judge
+                -> classifier (supervised defect) OR anomaly (score)
+                -> report (component, bbox, defect, confidence)
 
-O detector é OPCIONAL: se não houver pesos (ainda virão da nuvem), roda em modo "julgar
-recortes" — recebe recortes já com a classe do componente e aplica o juiz. Isso já demonstra
-toda a etapa de julgamento (a parte forte: classificadores supervisionados).
+The detector is OPTIONAL: if there are no weights (still coming from the cloud), it runs in "judge
+crops" mode — it receives crops that already have the component class and applies the judge. This already demonstrates
+the whole judging stage (the strong part: supervised classifiers).
 """
 from __future__ import annotations
 
@@ -22,12 +22,12 @@ from src.classifier.predict import load_classifier, predict as classify
 from src.common.config import device
 from src.pipeline.routing import judge_for
 
-# tamanho de entrada por algoritmo de anomalia (deve casar com o usado no treino)
+# input size per anomaly algorithm (must match the one used in training)
 _ANO_IMG_SIZE = {"patchcore": 224, "efficient_ad": 256, "padim": 256}
 
 
 class Judges:
-    """Carrega e cacheia os modelos de defeito sob demanda, conforme o roteamento."""
+    """Loads and caches the defect models on demand, according to the routing."""
 
     def __init__(self, dev: str | None = None):
         self.dev = dev or device()
@@ -45,9 +45,9 @@ class Judges:
             r = classify(self._clf[j.model], image)
             return {"judge": "classifier", "model": j.model, "defect": r["is_defect"],
                     "label": r["label"], "confidence": round(r["confidence"], 4),
-                    "probs": r["probs"]}  # vetor softmax p/ medição/calibração (GUI ignora chave extra)
+                    "probs": r["probs"]}  # softmax vector for measurement/calibration (GUI ignores extra key)
         if j.kind == "anomaly":
-            # usa o modelo de anomalia mais forte que tenha peso (patchcore > efficient_ad > padim)
+            # use the strongest anomaly model that has weights (patchcore > efficient_ad > padim)
             algo, run = j.best_anomaly()
             if run is None:
                 return {"judge": "anomaly", "status": "modelo ausente", "model": j.model}
@@ -57,8 +57,8 @@ class Judges:
                                               device=self.dev)
             return {"judge": "anomaly", "model": j.model, "algo": algo,
                     "anomaly_score": round(anomaly_score(self._ano[key], image), 4),
-                    "nota": f"score bruto ({algo}); sem threshold calibrado"}
-        return {"judge": "none", "nota": "componente só localizado (sem juiz de defeito)"}
+                    "nota": f"raw score ({algo}); no calibrated threshold"}
+        return {"judge": "none", "nota": "component only localized (no defect judge)"}
 
 
 def run_detection(image_path: Path, detector_weights: Path, judges: Judges, conf: float = 0.25) -> list[dict]:
@@ -80,10 +80,10 @@ def run_detection(image_path: Path, detector_weights: Path, judges: Judges, conf
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--image", help="imagem de drone (modo completo, requer --detector)")
-    ap.add_argument("--detector", help="pesos YOLO (best.pt) — virão da nuvem")
-    ap.add_argument("--crop", help="recorte único (modo julgar)")
-    ap.add_argument("--crop-class", help="classe do componente do recorte (ex.: 'glass insulator')")
+    ap.add_argument("--image", help="drone image (full mode, requires --detector)")
+    ap.add_argument("--detector", help="YOLO weights (best.pt) — will come from the cloud")
+    ap.add_argument("--crop", help="single crop (judge mode)")
+    ap.add_argument("--crop-class", help="component class of the crop (e.g.: 'glass insulator')")
     ap.add_argument("--conf", type=float, default=0.25)
     ap.add_argument("--out", default="")
     args = ap.parse_args()
@@ -96,14 +96,14 @@ def main() -> None:
         report = [{"component": args.crop_class, "bbox": None,
                    **judges.judge(args.crop_class, Image.open(args.crop).convert("RGB"))}]
     else:
-        ap.error("use --image+--detector (completo) ou --crop+--crop-class (julgar 1 recorte)")
+        ap.error("use --image+--detector (full) or --crop+--crop-class (judge 1 crop)")
 
     text = json.dumps(report, indent=2, ensure_ascii=False)
     print(text)
     if args.out:
         Path(args.out).write_text(text)
     n_def = sum(1 for r in report if r.get("defect"))
-    print(f"\n[resumo] {len(report)} componentes | {n_def} com defeito")
+    print(f"\n[summary] {len(report)} components | {n_def} with defect")
 
 
 if __name__ == "__main__":

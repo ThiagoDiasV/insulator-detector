@@ -1,10 +1,10 @@
-"""Converte o dataset de detecção (COCO) para o formato YOLO e monta o dataset.yaml.
+"""Converts the detection dataset (COCO) to YOLO format and builds the dataset.yaml.
 
-Não copia as imagens (4 GB): cria symlinks para as pastas train/ e val/ existentes.
-As 18 classes ficam na ordem do category_id (YOLO class = category_id - 1), idêntica à
-usada por `convert_coco(cls91to80=False)`.
+Does not copy the images (4 GB): creates symlinks to the existing train/ and val/ folders.
+The 18 classes follow the category_id order (YOLO class = category_id - 1), identical to the
+one used by `convert_coco(cls91to80=False)`.
 
-Uso:
+Usage:
     poetry run python -m src.detector.prepare
 """
 from __future__ import annotations
@@ -24,13 +24,13 @@ YOLO_DIR = DET_DIR / "yolo"
 def class_names_by_id() -> list[str]:
     cats = json.loads(DET_ANN_TRAIN.read_text())["categories"]
     cats = sorted(cats, key=lambda c: c["id"])
-    # YOLO usa índice 0-based = id-1; confirma que os ids são 1..N contíguos
-    assert [c["id"] for c in cats] == list(range(1, len(cats) + 1)), "category_id não é 1..N contíguo"
+    # YOLO uses 0-based index = id-1; confirm that the ids are a contiguous 1..N
+    assert [c["id"] for c in cats] == list(range(1, len(cats) + 1)), "category_id is not a contiguous 1..N"
     return [c["name"] for c in cats]
 
 
 def link_images(copy: bool = False) -> None:
-    """Expõe as imagens em yolo/images/{train,val}. Symlink (rápido) ou cópia (Windows)."""
+    """Exposes the images under yolo/images/{train,val}. Symlink (fast) or copy (Windows)."""
     images = YOLO_DIR / "images"
     images.mkdir(parents=True, exist_ok=True)
     for split, src in (("train", DET_TRAIN_IMAGES), ("val", DET_VAL_IMAGES)):
@@ -38,7 +38,7 @@ def link_images(copy: bool = False) -> None:
         if dst.is_symlink() or dst.exists():
             continue
         if copy:
-            shutil.copytree(src, dst)  # Windows sem Modo Desenvolvedor
+            shutil.copytree(src, dst)  # Windows without Developer Mode
         else:
             dst.symlink_to(src.resolve(), target_is_directory=True)
 
@@ -48,7 +48,7 @@ def main() -> None:
 
     ap = argparse.ArgumentParser()
     ap.add_argument("--copy-images", action="store_true",
-                    help="copia as imagens em vez de symlink (use no Windows sem Modo Desenvolvedor)")
+                    help="copy the images instead of symlinking (use on Windows without Developer Mode)")
     args = ap.parse_args()
 
     names = class_names_by_id()
@@ -57,10 +57,10 @@ def main() -> None:
     tmp = DET_DIR / "_yolo_tmp"
     if tmp.exists():
         shutil.rmtree(tmp)
-    # converte os 2 JSONs (instances_train.json, instances_val.json)
+    # converts the 2 JSONs (instances_train.json, instances_val.json)
     convert_coco(labels_dir=str(DET_DIR / "annotations"), save_dir=str(tmp), cls91to80=False)
 
-    # convert_coco salva em labels/<split>/ (tira o prefixo 'instances_')
+    # convert_coco saves under labels/<split>/ (drops the 'instances_' prefix)
     labels_out = YOLO_DIR / "labels"
     labels_out.mkdir(parents=True, exist_ok=True)
     for split in ("train", "val"):
@@ -70,7 +70,7 @@ def main() -> None:
             shutil.rmtree(dst)
         shutil.move(str(src), str(dst))
         n = len(list(dst.glob("*.txt")))
-        print(f"[labels] {split}: {n} arquivos .txt")
+        print(f"[labels] {split}: {n} .txt files")
     shutil.rmtree(tmp)
 
     link_images(copy=args.copy_images)

@@ -1,12 +1,12 @@
-"""Treino do detector YOLO11 (18 classes) sobre o dataset de detecção.
+"""Train the YOLO11 detector (18 classes) on the detection dataset.
 
-Protótipo local (MPS) só para provar o pipeline:
+Local prototype (MPS) just to prove the pipeline:
     poetry run python -m src.detector.train --model yolo11n --epochs 5 --imgsz 640 --device mps
 
-Corrida real (GPU NVIDIA na nuvem):
+Real run (cloud NVIDIA GPU):
     poetry run python -m src.detector.train --model yolo11s --epochs 100 --imgsz 960 --device 0
 
-Os objetos são grandes (bbox mediana ~12-13% da imagem) -> NÃO usar tiling de início.
+The objects are large (median bbox ~12-13% of the image) -> do NOT use tiling at first.
 """
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ def main() -> None:
     ap.add_argument("--batch", type=int, default=16)
     ap.add_argument("--device", default="mps", help="mps|cpu|0 (cuda)")
     ap.add_argument("--workers", type=int, default=8)
-    ap.add_argument("--cache", default=None, help="ram|disk|None — cache de imagens p/ acelerar epochs (disk recomendado no Windows)")
+    ap.add_argument("--cache", default=None, help="ram|disk|None — image cache to speed up epochs (disk recommended on Windows)")
     ap.add_argument("--name", default="")
     args = ap.parse_args()
 

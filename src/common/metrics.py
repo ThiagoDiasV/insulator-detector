@@ -1,7 +1,7 @@
-"""Métricas de avaliação focadas em detecção de defeitos raros.
+"""Evaluation metrics focused on detecting rare defects.
 
-Regra de ouro: NUNCA usar accuracy como barra de sucesso. Para defeito, o que importa é
-recall por classe, PR-AUC e recall@(precisão mínima aceitável pelo inspetor).
+Golden rule: NEVER use accuracy as the success bar. For defects, what matters is
+per-class recall, PR-AUC and recall@(minimum precision acceptable to the inspector).
 """
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from pathlib import Path
 
 import matplotlib
 
-matplotlib.use("Agg")  # sem GUI
+matplotlib.use("Agg")  # no GUI
 import matplotlib.pyplot as plt
 import numpy as np
 from sklearn.metrics import (
@@ -23,9 +23,9 @@ from sklearn.metrics import (
 
 
 def recall_at_precision(y_true_bin: np.ndarray, y_score: np.ndarray, precision_floor: float):
-    """Maior recall alcançável mantendo precisão >= piso. Retorna (recall, threshold)."""
+    """Highest recall reachable while keeping precision >= floor. Returns (recall, threshold)."""
     prec, rec, thr = precision_recall_curve(y_true_bin, y_score)
-    # precision_recall_curve devolve len(thr) = len(prec)-1; alinha pelo prefixo
+    # precision_recall_curve returns len(thr) = len(prec)-1; align by the prefix
     prec, rec = prec[:-1], rec[:-1]
     ok = prec >= precision_floor
     if not ok.any():
@@ -35,7 +35,7 @@ def recall_at_precision(y_true_bin: np.ndarray, y_score: np.ndarray, precision_f
 
 
 def threshold_for_fbeta(y_true_bin: np.ndarray, y_score: np.ndarray, beta: float = 2.0):
-    """Threshold que maximiza F-beta (beta>1 favorece recall). Retorna (fbeta, threshold)."""
+    """Threshold that maximizes F-beta (beta>1 favors recall). Returns (fbeta, threshold)."""
     prec, rec, thr = precision_recall_curve(y_true_bin, y_score)
     prec, rec = prec[:-1], rec[:-1]
     b2 = beta * beta
@@ -55,7 +55,7 @@ def evaluate_classification(
     precision_floor: float = 0.9,
     beta: float = 2.0,
 ) -> dict:
-    """Avalia um classificador. `y_prob` tem shape [N, C] (softmax)."""
+    """Evaluate a classifier. `y_prob` has shape [N, C] (softmax)."""
     y_true = np.asarray(y_true)
     y_prob = np.asarray(y_prob)
     y_pred = y_prob.argmax(1)
@@ -75,12 +75,12 @@ def evaluate_classification(
         "n": int(len(y_true)),
         "classes": classes,
         "macro_f1": float(f1_score(y_true, y_pred, average="macro", zero_division=0)),
-        "accuracy": float((y_pred == y_true).mean()),  # reportado, NÃO usado como barra
+        "accuracy": float((y_pred == y_true).mean()),  # reported, NOT used as the bar
         "confusion_matrix": confusion_matrix(y_true, y_pred, labels=range(n_classes)).tolist(),
         "per_class": per_class,
     }
 
-    # Para defeito: trata cada classe != 'good' como "positiva" e reporta operação por recall.
+    # For defects: treat each class != 'good' as "positive" and report operation by recall.
     defect_idxs = [i for i, c in enumerate(classes) if c != "good"]
     defect_ops = {}
     for i in defect_idxs:
@@ -116,8 +116,8 @@ def _plot_confusion(cm, classes, path: Path):
     im = ax.imshow(cm, cmap="Blues")
     ax.set_xticks(range(len(classes)), classes, rotation=45, ha="right")
     ax.set_yticks(range(len(classes)), classes)
-    ax.set_xlabel("predito")
-    ax.set_ylabel("verdadeiro")
+    ax.set_xlabel("predicted")
+    ax.set_ylabel("true")
     for r in range(len(classes)):
         for c in range(len(classes)):
             ax.text(c, r, str(cm[r, c]), ha="center", va="center",
