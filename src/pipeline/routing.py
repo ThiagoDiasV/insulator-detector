@@ -15,7 +15,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from src.common.config import RUNS_DIR
+from src.common.config import MODELS_DIR, RUNS_DIR
 
 # Optional per-component checkpoint override — used by the app's --model (A/B of models).
 _CKPT_OVERRIDE: dict[str, Path] = {}
@@ -34,6 +34,9 @@ class Judge:
     def classifier_ckpt(self, arch: str = "efficientnet_b0"):
         if self.model in _CKPT_OVERRIDE:               # the app's --model points here
             return _CKPT_OVERRIDE[self.model]
+        packaged = MODELS_DIR / f"{self.model}_{arch}.pt"   # versioned production copy (Git LFS); preferred
+        if packaged.exists():
+            return packaged
         return RUNS_DIR / "classifier" / f"{self.model}_{arch}" / "best.pt"
 
     def anomaly_run(self, algo: str = "patchcore"):

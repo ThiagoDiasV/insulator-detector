@@ -29,6 +29,10 @@ UNSUPERVISED_DIR = FAULT_DIR / "unsupervised"
 # Outputs (models, reports) — next to the code by default; RUNS_DIR env var
 RUNS_DIR = Path(os.environ.get("RUNS_DIR", str(ROOT / "runs")))
 
+# Curated PRODUCTION weights, versioned in git via Git LFS (a fresh clone has these but no runs/).
+# Model resolution prefers MODELS_DIR and falls back to RUNS_DIR on dev machines that still have runs/.
+MODELS_DIR = Path(os.environ.get("MODELS_DIR", str(ROOT / "models")))
+
 
 def device() -> str:
     """Preferred accelerator: MPS (Apple Silicon) -> CUDA -> CPU."""

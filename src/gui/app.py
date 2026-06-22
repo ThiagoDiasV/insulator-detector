@@ -19,7 +19,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-from src.common.config import DET_VAL_IMAGES, RUNS_DIR
+from src.common.config import DET_VAL_IMAGES, MODELS_DIR, RUNS_DIR
 from src.pipeline.routing import ROUTING, Judge, judge_for
 from src.pipeline.run import Judges
 
@@ -73,8 +73,9 @@ CLASS_MIN_CONF = {"polymer insulator": float(os.environ.get("POLYMER_MIN_CONF", 
 
 # Missing-cap classifier models, for --model (A/B). 'current' = the active best.pt.
 _CLS_DIR = RUNS_DIR / "classifier"
+_GLASS_PACKAGED = MODELS_DIR / "glass-insulator_efficientnet_b0.pt"   # versioned production copy (Git LFS)
 GLASS_MODELS = {
-    "current":  _CLS_DIR / "glass-insulator_efficientnet_b0" / "best.pt",
+    "current":  _GLASS_PACKAGED if _GLASS_PACKAGED.exists() else _CLS_DIR / "glass-insulator_efficientnet_b0" / "best.pt",
     "FT1":      _CLS_DIR / "glass-insulator_efficientnet_b0_ft" / "best.pt",
     "FT2":      _CLS_DIR / "glass-insulator_efficientnet_b0_ft2" / "best.pt",
     "ft3":      _CLS_DIR / "glass-insulator_efficientnet_b0_ft3" / "best.pt",
@@ -126,6 +127,9 @@ def resolve_detector_weights() -> Path | None:
     env = os.environ.get("DETECTOR_WEIGHTS")
     if env and Path(env).exists():
         return Path(env)
+    packaged = MODELS_DIR / "detector.pt"      # versioned production copy (Git LFS); preferred over runs/
+    if packaged.exists():
+        return packaged
     cands = sorted(RUNS_DIR.glob("detector/*/weights/best.pt"), key=lambda p: p.stat().st_mtime)
     return cands[-1] if cands else None
 

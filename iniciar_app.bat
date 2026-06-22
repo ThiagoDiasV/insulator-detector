@@ -4,8 +4,8 @@ cd /d "%~dp0"
 
 REM GPU (fast). If you ever get a CUDA error, replace the line below with: set GUI_DEVICE=cpu
 set GUI_DEVICE=cuda:0
-REM Recommended model (50 epochs). To use the 100-epoch one, comment out the line below.
-set DETECTOR_WEIGHTS=runs\detector\yolo11n_imgsz640\weights\best.pt
+REM Detector weights — versioned in models\ via Git LFS (present even in a fresh clone).
+set DETECTOR_WEIGHTS=models\detector.pt
 
 echo ===================================================================
 echo  Starting the insulator inspection app...
