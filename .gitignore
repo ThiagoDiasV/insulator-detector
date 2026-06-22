@@ -13,13 +13,29 @@ __pycache__/
 .ipynb_checkpoints/
 
 # === Models & training outputs (do NOT version in git — use Git LFS / DVC / registry / cloud) ===
-runs/
+runs/*
 *.pt
 *.pth
 *.ckpt
 *.onnx
 *.safetensors
 *.engine
+
+# --- EXCEPTION: version the two PRODUCTION weights via Git LFS. git can only re-include a file if
+#     every parent dir is re-included first, so each level is un-ignored then its siblings re-ignored.
+#     Everything else under runs/ (other checkpoints, logs, last.pt, *.baseline ...) stays ignored. ---
+!runs/detector/
+runs/detector/*
+!runs/detector/yolo11n_imgsz640/
+runs/detector/yolo11n_imgsz640/*
+!runs/detector/yolo11n_imgsz640/weights/
+runs/detector/yolo11n_imgsz640/weights/*
+!runs/detector/yolo11n_imgsz640/weights/best.pt
+!runs/classifier/
+runs/classifier/*
+!runs/classifier/glass-insulator_efficientnet_b0/
+runs/classifier/glass-insulator_efficientnet_b0/*
+!runs/classifier/glass-insulator_efficientnet_b0/best.pt
 
 # === Data (kept outside the repo: local disk / cloud) ===
 Real Data/
