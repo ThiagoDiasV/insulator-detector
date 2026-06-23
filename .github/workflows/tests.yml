@@ -1,0 +1,46 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# cancel an in-flight run when new commits land on the same ref
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true                      # pull the committed detector + glass-classifier weights (models/*.pt)
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"         # project requires >=3.11,<3.13 (dev venv is 3.11.9)
+          cache: pip
+          cache-dependency-path: requirements-lock.txt
+
+      - name: System libs (OpenCV needs libGL)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgl1 libglib2.0-0
+
+      - name: Install dependencies (CPU torch + pinned lockfile)
+        run: |
+          python -m pip install --upgrade pip
+          # CI runners are CPU-only. The repo pins the cu121 (CUDA) torch for the GPU deploy; here we
+          # use the small CPU wheel instead. conftest.py forces CPU, so the tests are identical.
+          pip install torch==2.5.1+cpu torchvision==0.20.1+cpu --index-url https://download.pytorch.org/whl/cpu
+          # everything else: pinned, reproducible, from the lockfile (drop only the two CUDA torch lines).
+          grep -ivE '^(torch|torchvision)==' requirements-lock.txt > requirements-ci.txt
+          pip install -r requirements-ci.txt
+
+      - name: Run tests + 90% coverage gate
+        run: pytest --cov --cov-report=term-missing
+        # NOTE: the anomaly model lives under runs/ (gitignored) and is NOT on the runner, so the
+        # ~handful of anomaly-model tests skip here; the detector + glass classifier ARE committed
+        # (models/ via LFS), so the regression guard and all glass inference tests run for real.
