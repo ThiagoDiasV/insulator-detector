@@ -1,0 +1,6 @@
+file,folder,component,det_conf,route,label,confidence,p_defect,anomaly_score,alarm_today,bbox,annotated
+DJI_0579.JPG,T28,glass insulator,0.84,classifier,missing-cap,1.0,1.0,,1,"[10, 10, 50, 200]",01_DJI_0579.jpg
+DJI_0579.JPG,T28,polymer insulator,0.5,anomaly,,,0.0,0.12,0,"[60, 10, 90, 40]",01_DJI_0579.jpg
+DJI_0600.JPG,T28,glass insulator,0.9,classifier,good,0.9,0.05,,0,"[10, 10, 50, 200]",02_DJI_0600.jpg
+DJI_0601.JPG,T1,glass insulator,0.7,classifier,good,0.8,0.34,,0,"[5, 5, 40, 180]",03_DJI_0601.jpg
+DJI_0601.JPG,T1,glass insulator,0.6,classifier,missing-cap,0.55,0.55,,1,"[200, 5, 240, 180]",03_DJI_0601.jpg

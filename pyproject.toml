@@ -2,8 +2,15 @@
 package-mode = false
 
 [tool.poetry.dependencies]
-torch = "^2.12.0"
-torchvision = "^0.27.0"
+# WARNING: torch/torchvision here are the CUDA (cu121) builds that the app actually runs on the
+# GTX 1650 Ti — they are installed from the PyTorch index (https://download.pytorch.org/whl/cu121),
+# NOT plain PyPI. `poetry update` does not know that index and will try to "upgrade"/replace them
+# with PyPI builds, which BREAKS the venv (this happened: torch files got deleted). Keep these pinned
+# to the working versions, and prefer `pip install -r requirements-lock.txt` (frozen) over
+# `poetry update` for this project. If you want poetry to manage torch, add a [[tool.poetry.source]]
+# for the cu121 index and attach it to these two deps.
+torch = "2.5.1"
+torchvision = "0.20.1"
 ultralytics = "^8.4.66"
 timm = "^1.0.27"
 pycocotools = "^2.0.11"
@@ -20,6 +27,55 @@ description = "Defect detection in insulator strings — classifier + anomaly + 
 authors = [{ name = "Thiago Dias" }]
 requires-python = ">=3.11,<3.13"
 
+[tool.poetry.group.dev.dependencies]
+pytest = "^9.1.1"
+pytest-cov = "^5.0.0"
+
 [build-system]
 requires = ["poetry-core>=2.0.0"]
 build-backend = "poetry.core.masonry.api"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q --strict-markers"
+markers = [
+    "slow: real full-pipeline model inference on fixture images (deselect with -m 'not slow')",
+]
+filterwarnings = [
+    "ignore::DeprecationWarning",
+    "ignore::FutureWarning",
+    "ignore::UserWarning",
+]
+
+[tool.coverage.run]
+# The 90% gate covers the deployed APPLICATION package (src/). The root-level operational scripts
+# (measure_real / metrics_production / analyze_towers / extract_real_crops / export_defects /
+# setup_disc_labeling) are offline tools run by hand over the real datasets/CSVs — several even do
+# their work at import time — so they are not gated; their PURE helpers are still unit-tested
+# (tests/unit/test_scripts_logic.py) and tests/io/test_export_defects.py exercises export end-to-end.
+source = ["src"]
+omit = [
+    ".venv/*",
+    "*/site-packages/*",
+    "tests/*",
+    "conftest.py",
+    # --- Training entrypoints: excluded by design. Each needs a GPU + the multi-GB datasets on D:\
+    #     + hours of compute to run; there is no honest way to unit-test them (faking it would only
+    #     inflate the coverage number). Their reusable helpers ARE tested where they exist. ---
+    "src/classifier/train.py",
+    "src/classifier/calibrate.py",
+    "src/anomaly/train.py",
+    "src/detector/train.py",
+    # Offline COCO->YOLO dataset prep: needs the InsPLAD detection dataset on D:\; run once, not shipped.
+    "src/detector/prepare.py",
+]
+
+[tool.coverage.report]
+fail_under = 90
+show_missing = true
+exclude_lines = [
+    "pragma: no cover",
+    "if __name__ == .__main__.:",
+    "raise NotImplementedError",
+    "if TYPE_CHECKING:",
+]

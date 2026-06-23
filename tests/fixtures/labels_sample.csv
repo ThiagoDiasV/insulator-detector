@@ -1,0 +1,4 @@
+file,folder,model_alarmed,verdict,defects,note
+DJI_0579.JPG,T28,1,🔴 Has defect,missing cap,bottom disc missing
+DJI_0600.JPG,T28,0,✅ OK,,all good
+DJI_0601.JPG,T1,1,❓ Cannot assess,,too far to tell
