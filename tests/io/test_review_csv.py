@@ -71,3 +71,26 @@ def test_model_summary_distinguishes_alarmed_from_quiet(monkeypatch, tmp_path):
     photos = {p["file"]: p for p in review.load_photos()}
     assert "ALARMED" in review.model_summary(photos["DJI_0579.JPG"])
     assert "no alarm" in review.model_summary(photos["DJI_0600.JPG"])
+
+
+def test_build_review_tab_constructs_the_full_tab(monkeypatch, tmp_path):
+    """The review tab builds from a predictions CSV (init render + component wiring). On CI runs/ is
+    absent so the app's real predictions.csv is gone; the fixture stands in, keeping this covered."""
+    import gradio as gr
+
+    monkeypatch.setattr(review, "PREDS", FX / "predictions_sample.csv")
+    monkeypatch.setattr(review, "ANNOT", tmp_path)
+    monkeypatch.setattr(review, "LABELS", tmp_path / "labels.csv")
+    with gr.Blocks():
+        review.build_review_tab(gr)                  # builds the tab (no early-return) without raising
+    assert (tmp_path / "labels.csv").exists()        # first load seeds an empty labels.csv
+
+
+def test_build_review_tab_warns_when_no_predictions(monkeypatch, tmp_path):
+    """No predictions.csv -> the tab shows the guidance message instead of crashing (the CI/runs-absent
+    path)."""
+    import gradio as gr
+
+    monkeypatch.setattr(review, "PREDS", tmp_path / "missing.csv")
+    with gr.Blocks():
+        review.build_review_tab(gr)                  # early-return branch, must not raise

@@ -46,10 +46,14 @@ def test_example_images_lists_up_to_n(monkeypatch, tmp_path, fixtures_dir):
 
 def test_resolve_weights_runs_glob_fallback(monkeypatch, tmp_path):
     monkeypatch.delenv("DETECTOR_WEIGHTS", raising=False)
-    monkeypatch.setattr(app, "MODELS_DIR", tmp_path / "no_models")   # no packaged detector.pt
-    resolved = app.resolve_detector_weights()
-    # falls through to the newest runs/detector/*/weights/best.pt (present in this repo)
-    assert resolved is not None and resolved.name == "best.pt"
+    monkeypatch.setattr(app, "MODELS_DIR", tmp_path / "no_models")    # no packaged detector.pt
+    # runs/ is gitignored -> absent on CI, so the test builds its own runs/detector/.../best.pt
+    # to exercise the glob fallback deterministically (instead of relying on the dev machine's runs/).
+    w = tmp_path / "runs" / "detector" / "run1" / "weights" / "best.pt"
+    w.parent.mkdir(parents=True)
+    w.write_bytes(b"x")
+    monkeypatch.setattr(app, "RUNS_DIR", tmp_path / "runs")
+    assert app.resolve_detector_weights() == w
 
 
 def test_save_feedback_survives_a_failed_image_copy(monkeypatch, tmp_path):
