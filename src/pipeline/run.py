@@ -17,7 +17,6 @@ from pathlib import Path
 
 from PIL import Image
 
-from src.anomaly.predict import load_anomaly, anomaly_score
 from src.classifier.predict import load_classifier, predict as classify
 from src.common.config import device
 from src.pipeline.routing import judge_for
@@ -51,6 +50,9 @@ class Judges:
             algo, run = j.best_anomaly()
             if run is None:
                 return {"judge": "anomaly", "status": "modelo ausente", "model": j.model}
+            # Lazy import: anomalib is heavy and only needed when an anomaly model is present on disk.
+            # The packaged desktop build ships no anomaly models and excludes anomalib from the bundle.
+            from src.anomaly.predict import load_anomaly, anomaly_score
             key = f"{j.model}_{algo}"
             if key not in self._ano:
                 self._ano[key] = load_anomaly(run, algo, image_size=_ANO_IMG_SIZE.get(algo, 256),

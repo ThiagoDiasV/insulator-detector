@@ -24,7 +24,7 @@ Restart the app with the desired `--model` and compare. Without `--model`, it us
 - **Argparse `--model`:** `main()` in [`src/gui/app.py`](src/gui/app.py) — calls `routing.set_classifier_ckpt("glass-insulator", ckpt)`.
 - **Override applied:** [`src/pipeline/routing.py`](src/pipeline/routing.py) — `set_classifier_ckpt()` + `_CKPT_OVERRIDE`, read in `Judge.classifier_ckpt()`.
 - **Default path (no override):** `RUNS_DIR/classifier/{model}_{arch}/best.pt`.
-- **Actual loading:** `Judges.judge()` in [`src/pipeline/run.py`](src/pipeline/run.py) → `load_classifier()` (`torch.load`) in [`src/classifier/predict.py`](src/classifier/predict.py). ⚠️ the model is cached per process — switching requires a restart.
+- **Actual loading:** `Judges.judge()` in [`src/pipeline/run.py`](src/pipeline/run.py) → `load_classifier()` (`torch.load`) in [`src/classifier/predict.py`](src/classifier/predict.py). The model is cached per process — switching requires a restart.
 
 ## Honest summary (Jun/2026)
 - **FT1** errs "high" (over-alarms on healthy V) but doesn't miss a detected defect → recommended under the "better FP than FN" principle.

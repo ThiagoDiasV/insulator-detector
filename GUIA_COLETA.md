@@ -1,6 +1,6 @@
 # Photo Collection Guide — to close out the ≥90% recall with stable precision
 
-> ## 🎯 TARGET #1 (discovered in the map of the 12 defects, Jun/2026): **V-strings WITH a missing disc**
+> ## TARGET #1 (discovered in the map of the 12 defects, Jun/2026): **V-strings WITH a missing disc**
 > The diagnosis proved that the ONLY data gap is **"V"-shaped strings with a defect**. We have ~4406
 > **healthy** V-strings and only **~5 defective** ones → the model can't achieve precision AND recall at
 > the same time (FT1 alarms on every V; ft3 alarms on no V). **Photograph V-strings with a missing disc,
@@ -30,11 +30,11 @@
 
 ## 2. How to frame the shot — **the most important factor**
 
-- ✅ **The insulator string should fill at least ~20–30% of the frame's height.** Get close enough that
+- **The insulator string should fill at least ~20–30% of the frame's height.** Get close enough that
   the **individual discs are sharp**.
-- ❌ **Avoid the wide panoramas** (tiny tower, <5% of the frame). Today **32% of the photos (14 of 44)
+- **Avoid the wide panoramas** (tiny tower, <5% of the frame). Today **32% of the photos (14 of 44)
   are "undecidable"** precisely because of this — neither the human eye nor the model can judge them.
-- 📐 Capture the **same defect from 2–3 angles/distances** (head-on and slightly oblique) — it helps the
+- Capture the **same defect from 2–3 angles/distances** (head-on and slightly oblique) — it helps the
   model recognize the fault from any flight position.
 
 ## 3. What to prioritize

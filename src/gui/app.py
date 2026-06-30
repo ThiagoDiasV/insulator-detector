@@ -1,7 +1,7 @@
 """Graphical interface (Gradio) for inspecting insulator strings.
 
 UX for a non-ML user (an electrical engineer): they upload the photo of the string and see,
-in plain language, whether there is a defect (missing cap, rust, nest). The models run
+in plain language, whether there is a defect (missing cap, missing disc). The models run
 "under the hood": the detector locates the components -> merges overlapping boxes -> each component
 is assessed by a defect checker. Technical controls live in the "Advanced" panel.
 
@@ -41,6 +41,12 @@ DET_TILE_IMGSZ = int(os.environ.get("DET_TILE_IMGSZ", "1536"))
 DET_TILE_CONF = float(os.environ.get("DET_TILE_CONF", "0.05"))      # low: the classifier filters non-insulator crops downstream
 DET_TILE_MAXSIDE = int(os.environ.get("DET_TILE_MAXSIDE", "4096"))  # cap full-res so the tile grid stays bounded
 
+# Rust hardware (clamps/shackles) is TINY in a wide drone shot -> a dedicated, more aggressive tile pass
+# (full-res, finer tiles) runs ONLY when rust is being analyzed; the glass pass keeps its validated knobs.
+RUST_TILE = int(os.environ.get("RUST_TILE", "1280"))
+RUST_TILE_CONF = float(os.environ.get("RUST_TILE_CONF", "0.10"))
+RUST_TILE_MAXSIDE = int(os.environ.get("RUST_TILE_MAXSIDE", "8192"))
+
 
 def _best_device() -> str:
     """Detection default: GPU if present (tiled detection is ~14 passes/photo — too slow on CPU)."""
@@ -70,6 +76,22 @@ TILE_CLASSES = {c.strip() for c in os.environ.get("TILE_CLASSES", "glass insulat
 # Per-class detection-confidence FLOOR, applied after merge. Glass stays lenient (high recall — never
 # miss a glass defect); polymer is raised to suppress residual low-confidence false detections.
 CLASS_MIN_CONF = {"polymer insulator": float(os.environ.get("POLYMER_MIN_CONF", "0.20"))}
+
+# UI detector toggles -> the YOLO classes each one analyzes. Insulators = glass/polymer strings
+# (missing cap / disc). Rust = the metal-hardware components whose classifier has a 'rust' class.
+INSULATOR_CLASSES = {"glass insulator", "polymer insulator"}
+RUST_CLASSES = {"vari-grip", "yoke suspension", "lightning rod suspension",
+                "polymer insulator upper shackle"}
+
+
+def _classes_for_toggles(insulators: bool, rust: bool) -> set:
+    """Map the two UI toggles to the set of detector classes to analyze (union when both on)."""
+    classes = set()
+    if insulators:
+        classes |= INSULATOR_CLASSES
+    if rust:
+        classes |= RUST_CLASSES
+    return classes
 
 # Missing-cap classifier models, for --model (A/B). 'current' = the active best.pt.
 _CLS_DIR = RUNS_DIR / "classifier"
@@ -164,31 +186,37 @@ class Detector:
                        for b in res.boxes)
         return raw
 
-    def tile_detect(self, full: Image.Image, target_wh, conf: float):
+    def tile_detect(self, full: Image.Image, target_wh, conf: float, tile_classes=None,
+                    tile=None, maxside=None, imgsz=None):
         """SAHI-style: detect on overlapping NATIVE-RES tiles of the full image; boxes are returned in
         TARGET (analysis-canvas) coordinates so they union cleanly with detect()'s full-frame boxes.
 
-        Why: a chain that is small in the whole frame (a vertical string deep in a drone panorama) is
-        never boxed by the full-frame pass at any scale/conf. In a native-res tile it FILLS the frame
-        and the detector fires. Cost ≈ (grid + 1) passes — see DET_TILE_* knobs; needs a GPU to be fast.
+        Why: a small-in-frame component (a vertical string OR a tiny rusty fitting deep in a drone
+        panorama) is never boxed by the full-frame pass at any scale/conf. In a native-res tile it FILLS
+        the frame and the detector fires. `tile_classes` picks which classes the tiles keep (glass always;
+        the rust hardware too when rust is being analyzed). Cost ≈ (grid + 1) passes.
         """
+        tcs = TILE_CLASSES if tile_classes is None else tile_classes
+        tile = DET_TILE if tile is None else tile
+        maxside = DET_TILE_MAXSIDE if maxside is None else maxside
+        imgsz = DET_TILE_IMGSZ if imgsz is None else imgsz
         work = full
-        if max(full.size) > DET_TILE_MAXSIDE:
-            work = full.copy(); work.thumbnail((DET_TILE_MAXSIDE, DET_TILE_MAXSIDE))
+        if max(full.size) > maxside:
+            work = full.copy(); work.thumbnail((maxside, maxside))
         W, H = work.size
         sx, sy = target_wh[0] / W, target_wh[1] / H        # map capped-full-res coords -> analysis canvas
-        tile, step = DET_TILE, max(1, int(DET_TILE * (1 - DET_TILE_OVERLAP)))
+        step = max(1, int(tile * (1 - DET_TILE_OVERLAP)))
         xs = sorted({*range(0, max(1, W - tile) + 1, step), max(0, W - tile)})
         ys = sorted({*range(0, max(1, H - tile) + 1, step), max(0, H - tile)})
         raw = []
         for y0 in ys:
             for x0 in xs:
                 crop = work.crop((x0, y0, min(x0 + tile, W), min(y0 + tile, H)))
-                res = self.model.predict(crop, conf=conf, device=self.device, imgsz=DET_TILE_IMGSZ, verbose=False)[0]
+                res = self.model.predict(crop, conf=conf, device=self.device, imgsz=imgsz, verbose=False)[0]
                 names = res.names
                 for b in res.boxes:
                     cls = names[int(b.cls)]
-                    if TILE_CLASSES and cls not in TILE_CLASSES:   # tiles recover GLASS chains only -> no polymer tile-FPs
+                    if tcs and cls not in tcs:        # keep only the classes worth tiling (glass + active rust hardware)
                         continue
                     x1, y1, x2, y2 = (float(v) for v in b.xyxy[0].tolist())
                     raw.append((cls, float(b.conf),
@@ -389,8 +417,10 @@ def _judge_component(cls, xy, img, W, H):
     return JUDGES.judge(cls, img.crop(tuple(_pad_box(xy, W, H, _BASE_PAD))))
 
 
-def analyze(image: Image.Image | None, conf: float = CONF_DEFAULT):
-    """Core GUI function. Returns (annotated image, table rows, summary)."""
+def analyze(image: Image.Image | None, conf: float = CONF_DEFAULT, classes: set | None = None):
+    """Core GUI function. Returns (annotated image, table rows, summary).
+
+    `classes` = the detector classes to analyze (from the UI toggles); None -> the env default."""
     if image is None:
         return None, [], "Upload a photo and click **Analyze**."
     if DET is None:
@@ -401,12 +431,17 @@ def analyze(image: Image.Image | None, conf: float = CONF_DEFAULT):
         if max(pil.size) > 2560:  # downscale a wide photo -> a single photo like the batch (makes the checker catch the V's defect)
             pil = pil.copy(); pil.thumbnail((2560, 2560))
         W, H = pil.size
-        raw = DET.detect(pil, float(conf))  # multi-scale (finds insulators that a single resolution misses)
-        if DET_TILED:                       # + native-res tiles -> recover vertical chains the full frame never boxes
-            raw += DET.tile_detect(src, (W, H), DET_TILE_CONF)
+        active = ANALYSIS_CLASSES if classes is None else classes   # UI toggles pass the active set
+        raw = DET.detect(pil, float(conf))  # multi-scale (finds insulators a single resolution misses)
+        if DET_TILED:
+            raw += DET.tile_detect(src, (W, H), DET_TILE_CONF)       # glass chains (validated tiling params)
+            rust_active = set(active) & RUST_CLASSES
+            if rust_active:                                         # rust hardware is tiny -> aggressive full-res tiles
+                raw += DET.tile_detect(src, (W, H), RUST_TILE_CONF, rust_active,
+                                       tile=RUST_TILE, maxside=RUST_TILE_MAXSIDE, imgsz=RUST_TILE)
         merged = _merge_same_class(raw)
-        if ANALYSIS_CLASSES:                # show ONLY insulators -> drop shackle/damper/hardware clutter
-            merged = [m for m in merged if m[0] in ANALYSIS_CLASSES]
+        if active:                          # analyze only the selected classes (insulators / rust)
+            merged = [m for m in merged if m[0] in active]
         merged = [m for m in merged if m[1] >= CLASS_MIN_CONF.get(m[0], 0.0)]  # per-class conf floor (polymer precision)
 
         if not merged:
@@ -456,7 +491,7 @@ def _list_images(folder: str) -> list[str]:
     return sorted(str(x) for x in p.rglob("*") if x.is_file() and x.suffix.lower() in exts)
 
 
-def analyze_batch(files, folder: str = "", conf: float = CONF_DEFAULT):
+def analyze_batch(files, folder: str = "", conf: float = CONF_DEFAULT, classes: set | None = None):
     """Processes many images (one at a time, without blowing up memory) separating defective from healthy.
 
     Generator: yields partial results (streaming) and saves a complete CSV report. Reads from a
@@ -492,7 +527,7 @@ def analyze_batch(files, folder: str = "", conf: float = CONF_DEFAULT):
                 img = Image.open(path).convert("RGB")
                 # NOTE: do NOT pre-downscale — analyze() shrinks its own canvas to 2560 but tiles the
                 # FULL-RES source; pre-shrinking here would cripple tiled recovery of small-in-frame chains.
-                annotated, rows, _ = analyze(img, conf)
+                annotated, rows, _ = analyze(img, conf, classes)
                 defects = [f"{r[0]}: {r[1].replace('🔴 DEFECT: ', '')}" for r in rows if "🔴" in str(r[1])]
                 outp = out_dir / f"{i:05d}_{Path(name).stem}.jpg"   # saves the ANNOTATED photo
                 (annotated if annotated is not None else img).convert("RGB").save(outp, quality=85)
@@ -554,7 +589,7 @@ def _whatsapp_jpg(pil_img, name="inspecao"):
     return p
 
 
-def analyze_smart(files, folder: str = "", conf: float = CONF_DEFAULT):
+def analyze_smart(files, folder: str = "", conf: float = CONF_DEFAULT, classes: set | None = None):
     """Smart: 1 photo -> detailed analysis; several photos / folder -> batch. Same button.
 
     Outputs: (summary, table, gallery, csv, file-to-download).
@@ -572,12 +607,12 @@ def analyze_smart(files, folder: str = "", conf: float = CONF_DEFAULT):
         except Exception:
             yield "❌ Couldn't open the image.", [], None, None, None
             return
-        annotated, rows, summary = analyze(img, conf)
+        annotated, rows, summary = analyze(img, conf, classes)
         gallery = [(annotated, os.path.basename(paths[0]))] if annotated is not None else None
         dl = _whatsapp_jpg(annotated, Path(paths[0]).stem) if annotated is not None else None
         yield summary, rows, gallery, None, dl
         return
-    yield from analyze_batch(paths, "", conf)  # several -> batch (streaming + CSV + zip)
+    yield from analyze_batch(paths, "", conf, classes)  # several -> batch (streaming + CSV + zip)
 
 
 # ------------------------------------------------------------------------------ UI
@@ -617,6 +652,50 @@ def save_feedback(file_path, defect_types, note):
     return f"✅ Saved ({n} correction(s) logged in `feedback.csv`). The photo is kept for retraining."
 
 
+RUST_INSPECT_THRESHOLD = float(os.environ.get("RUST_INSPECT_THRESHOLD", "0.5"))
+
+
+def _rust_scores(image):
+    """Run each rust classifier directly on the crop -> [(component, p_rust)] sorted high-to-low.
+    On a TIGHT crop the classifiers are discriminative (only the matching component fires); the
+    detector-first auto path can't deliver such crops for small hardware on wide photos."""
+    out = []
+    for rc in sorted(RUST_CLASSES):
+        p = (JUDGES.judge(rc, image).get("probs") or {}).get("rust", 0.0)
+        out.append((rc, round(float(p), 4)))
+    out.sort(key=lambda t: -t[1])
+    return out
+
+
+def _rust_verdict_md(scores) -> str:
+    """Format the per-classifier rust scores; flag rust when the best score clears the threshold."""
+    top, p = scores[0]
+    head = (f"## 🔴 Rust likely — {p:.0%} (best match: **{top}**)" if p >= RUST_INSPECT_THRESHOLD
+            else f"## ✅ No clear rust (top score {p:.0%})")
+    lines = [head, "", "Rust probability per component classifier:"]
+    lines += [f"- {c}: {pp:.0%}" for c, pp in scores]
+    lines.append("\n_Tip: crop tightly around the metal fitting. Review borderline scores manually._")
+    return "\n".join(lines)
+
+
+def inspect_rust(image):
+    """Rust 'component inspector': judge a TIGHT crop of one fitting directly with the rust
+    classifiers — reliable, unlike the detector-first auto path on wide drone photos. Accepts a PIL
+    image or a gr.ImageEditor value (dict), using its cropped composite."""
+    if isinstance(image, dict):                 # gr.ImageEditor -> {background, layers, composite}
+        image = image.get("composite") or image.get("background")
+    if image is None:
+        return "Load a photo above and **crop tightly around one fitting**, then check."
+    try:
+        md = _rust_verdict_md(_rust_scores(image))
+        if max(image.size) > 1500:              # likely uncropped -> the per-component verdict is unreliable
+            md = "⚠️ _Large/uncropped image — crop tightly around ONE fitting for a reliable result._\n\n" + md
+        return md
+    except Exception:
+        traceback.print_exc()
+        return "❌ Couldn't analyze this crop. Try another image."
+
+
 def set_alarm(v):
     global ALARM_THRESHOLD
     ALARM_THRESHOLD = float(v)
@@ -626,62 +705,109 @@ def set_alarm(v):
 def build_ui():
     import gradio as gr
 
-    from src.gui import review
-
     with gr.Blocks(title="Insulator Inspection", theme=gr.themes.Soft()) as demo:
         gr.Markdown(
             "# 🔌 Insulator String Inspection\n"
             "Upload **one photo** (detailed analysis) or **several photos / a folder** (batch) — "
-            "the app detects automatically. Looks for **missing cap, rust and bird nest**."
+            "the app detects automatically: **missing cap / disc** on insulator strings and **rust** on metal hardware."
         )
         with gr.Tabs():
             with gr.Tab("🔍 Analysis"):
                 with gr.Row():
-                    with gr.Column(scale=4):
+                    with gr.Column(scale=7):                      # left ~70%: upload form
                         inp = gr.File(file_count="multiple", file_types=["image"], type="filepath",
                                       label="📷 Photo(s) — drag one or several")
                         folder = gr.Textbox(label="📂 …or a folder on the computer (for many photos)",
                                             placeholder="C:\\inspections\\tower_123")
+                        gr.Markdown("**Detect:**")
+                        with gr.Row():
+                            tg_insul = gr.Checkbox(value=True, label="🔌 Insulators (missing cap / disc)")
+                            tg_rust = gr.Checkbox(value=True, label="🟠 Rust (metal hardware)")
                         btn = gr.Button("🔍 Analyze", variant="primary", size="lg")
-                    with gr.Column(scale=6):
-                        out_sum = gr.Markdown("Upload photo(s) or provide a folder and click **Analyze**.")
-                        out_gal = gr.Gallery(label="🖼️ Analyzed photos — 🔴 defect / ✅ normal (click to enlarge)",
-                                             columns=3, height=520, object_fit="contain")
-                        out_dl = gr.DownloadButton("📥 Download", variant="secondary")
-                        out_tbl = gr.Dataframe(headers=["Item", "Status", "Detail"],
-                                               datatype=["str", "str", "str"], label="Details", wrap=True)
-                        out_csv = gr.File(label="📄 Spreadsheet (CSV) — optional record", interactive=False)
+
+                    with gr.Column(scale=3, min_width=320):       # right ~30%: report a defect + advanced settings
+                        with gr.Accordion("✍️ Report a missed defect", open=False):
+                            gr.Markdown("See a defect the app **missed**? Add that photo here — it is logged "
+                                        "(with the image) and used to **improve the model**.")
+                            fb_img = gr.File(file_types=["image"], type="filepath", label="📷 Photo with the missed defect")
+                            fb_type = gr.CheckboxGroup(["missing cap", "missing disc", "other"],
+                                                       label="Defect type")
+                            fb_note = gr.Textbox(label="Note (optional — where on the chain)")
+                            fb_save = gr.Button("💾 Save correction (feedback)", variant="primary")
+                            fb_msg = gr.Markdown()
+
+                        with gr.Accordion("⚙️ Advanced", open=False):
+                            conf = gr.Slider(0.05, 0.95, value=CONF_DEFAULT, step=0.05,
+                                             label="Detector sensitivity",
+                                             info="Lower catches more insulators (more false alarms). Deploy: 0.10")
+                            alarm = gr.Slider(0.05, 0.90, value=ALARM_THRESHOLD, step=0.05,
+                                              label="Defect alarm threshold",
+                                              info="Lower catches more defects (more false alarms). Deploy: 0.15")
+                            alarm_msg = gr.Markdown()
+                            reload_btn = gr.Button("♻️ Reload model")
+                            status = gr.Markdown(judges_status())
+
+                # results span the FULL width (100%) below the form + settings row
+                out_sum = gr.Markdown("Upload photo(s) or provide a folder and click **Analyze**.")
+                # results stay hidden until the analysis finishes (no empty placeholders while running)
+                out_gal = gr.Gallery(label="🖼️ Analyzed photos — 🔴 defect / ✅ normal (click to enlarge)",
+                                     columns=4, height=600, object_fit="contain", visible=False)
+                out_dl = gr.DownloadButton("📥 Download", variant="secondary", visible=False)
+                out_tbl = gr.Dataframe(headers=["Item", "Status", "Detail"],
+                                       datatype=["str", "str", "str"], label="Details", wrap=True, visible=False)
+                out_csv = gr.File(label="📄 Spreadsheet (CSV) — optional record", interactive=False, visible=False)
 
                 gr.Markdown("**Legend:**  🔴 defect   ·   ✅ no defect   ·   ⬜ component located  ·  "
                             "_high-recall mode: flags generously — review and dismiss the false alarms_")
 
-                with gr.Accordion("✍️ Report a missed defect (the model marked it normal)", open=False):
-                    gr.Markdown("See a defect the app **missed**? Add that photo here — it is logged "
-                                "(with the image) and used to **improve the model**.")
-                    fb_img = gr.File(file_types=["image"], type="filepath", label="📷 Photo with the missed defect")
-                    fb_type = gr.CheckboxGroup(["missing cap", "missing disc", "rust", "bird nest", "other"],
-                                               label="Defect type")
-                    fb_note = gr.Textbox(label="Note (optional — where on the chain)")
-                    fb_save = gr.Button("💾 Save correction (feedback)", variant="primary")
-                    fb_msg = gr.Markdown()
+                with gr.Accordion("🟠 Rust — precise check of one fitting", open=False):
+                    gr.Markdown("The scan above already flags rust automatically. For a **precise double-check** "
+                                "of a single part, **load a photo, crop tightly around the fitting** (clamp, "
+                                "shackle, vari-grip, suspension) and check it here.")
+                    ri_img = gr.ImageEditor(type="pil", sources=["upload", "clipboard"],
+                                            label="Load a photo, then crop the fitting")
+                    ri_btn = gr.Button("🟠 Check this crop for rust", variant="primary")
+                    ri_out = gr.Markdown()
 
-                with gr.Accordion("⚙️ Advanced (technical)", open=False):
-                    conf = gr.Slider(0.05, 0.95, value=CONF_DEFAULT, step=0.05,
-                                     label="Detector sensitivity — lower catches more insulators (more false positives). Deploy: 0.10")
-                    alarm = gr.Slider(0.05, 0.90, value=ALARM_THRESHOLD, step=0.05,
-                                      label="Defect alarm threshold (p_defect) — lower catches more defects (more false positives). Deploy: 0.15")
-                    alarm_msg = gr.Markdown()
-                    reload_btn = gr.Button("♻️ Reload model")
-                    status = gr.Markdown(judges_status())
+                def _run(files, folder_, conf_, insulators_on, rust_on):
+                    """Reads the Insulators/Rust toggles -> the classes to analyze. Warns if neither is on;
+                    otherwise progress while running, then reveal results on the FINAL yield."""
+                    classes = _classes_for_toggles(insulators_on, rust_on)
+                    if not classes:
+                        yield ("⚠️ **Enable at least one detector** (Insulators or Rust) before analyzing.",
+                               gr.update(visible=False), gr.update(visible=False),
+                               gr.update(visible=False), gr.update(visible=False))
+                        return
+                    yield ("⏳ **Analyzing…** (large photos take ~15–90 s each)",
+                           gr.update(visible=False), gr.update(visible=False),
+                           gr.update(visible=False), gr.update(visible=False))
+                    prev, have = None, False
+                    for cur in analyze_smart(files, folder_, conf_, classes):
+                        if have:                                  # intermediate -> progress text only
+                            yield cur[0], gr.update(), gr.update(), gr.update(), gr.update()
+                        prev, have = cur, True
+                    if not have:
+                        return
+                    summary, rows, gallery, csv, dl = prev        # final -> reveal only what has content
+                    yield (summary,
+                           gr.update(value=rows or [], visible=bool(rows)),
+                           gr.update(value=gallery or [], visible=bool(gallery)),
+                           gr.update(value=csv, visible=bool(csv)),
+                           gr.update(value=dl, visible=bool(dl)))
 
-                btn.click(analyze_smart, inputs=[inp, folder, conf],
+                btn.click(_run, inputs=[inp, folder, conf, tg_insul, tg_rust],
                           outputs=[out_sum, out_tbl, out_gal, out_csv, out_dl])
+                ri_btn.click(inspect_rust, inputs=ri_img, outputs=ri_out)
                 reload_btn.click(reload_model, outputs=status)
                 alarm.change(set_alarm, inputs=alarm, outputs=alarm_msg)
                 fb_save.click(save_feedback, inputs=[fb_img, fb_type, fb_note], outputs=fb_msg)
 
-            with gr.Tab("📋 Review of real photos"):
-                review.build_review_tab(gr)
+            # The Review tab is for the engineer's own labeling — hidden in the shipped exe.
+            # Set SHOW_REVIEW=1 to bring it back.
+            if os.environ.get("SHOW_REVIEW") == "1":
+                from src.gui import review
+                with gr.Tab("📋 Review of real photos"):
+                    review.build_review_tab(gr)
     return demo
 
 

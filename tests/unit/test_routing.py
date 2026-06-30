@@ -39,9 +39,10 @@ def test_classifier_ckpt_prefers_packaged_models_dir_when_present():
 
 
 def test_classifier_ckpt_falls_back_to_runs_when_not_packaged():
-    # a component with no models/ copy -> the runs/ convention path
-    ckpt = routing.Judge("classifier", "yoke-suspension").classifier_ckpt()
-    assert ckpt == config.RUNS_DIR / "classifier" / "yoke-suspension_efficientnet_b0" / "best.pt"
+    # a component with no models/ copy -> the runs/ convention path. Use a hypothetical name so the
+    # test stays valid no matter which real classifiers get packaged into models/.
+    ckpt = routing.Judge("classifier", "no-such-classifier").classifier_ckpt()
+    assert ckpt == config.RUNS_DIR / "classifier" / "no-such-classifier_efficientnet_b0" / "best.pt"
 
 
 def test_anomaly_run_is_pure_path():

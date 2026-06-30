@@ -5,6 +5,26 @@ images (1920×1080). Training this well requires an NVIDIA GPU — on the Mac (M
 far too slow for 100 epochs over ~8k HD images. The classifier and anomaly already ran on the
 Mac; **only the detector goes to the cloud.**
 
+## 0. Free GPU (recommended) — run the notebook
+
+You do NOT need a paid GPU. A free **Google Colab T4 (16 GB)** or **Kaggle** trains this in ~2-4 h.
+Use the ready notebook **`src/detector/train_detector_cloud.ipynb`** (upload to Colab → Runtime →
+Change runtime type → GPU (T4) → Run all). It targets the **rust-hardware goal**: yolo11s, imgsz 1280,
+and it reports the recall of `vari-grip` / `yoke suspension` / `lightning rod suspension` /
+`polymer insulator upper shackle` — the classes the rust classifiers cover.
+
+Package the dataset once (on your PC), then upload it to your Drive:
+```
+cd /d D:\Insplad\InsPLAD-det
+tar -cf insplad_det_yolo.tar --exclude=*.npy yolo
+```
+Upload `insplad_det_yolo.tar` (~4 GB) to `MyDrive/`. The notebook mounts Drive, extracts it, writes
+`dataset.yaml`, trains (checkpoints saved to Drive so a disconnect resumes via `model.train(resume=True)`),
+validates, lets you visually check one of YOUR photos, and downloads `best.pt`. Back home, swap it into
+`models/detector.pt` (keep a backup) — the new yolo11s still runs inference on your 4 GB GPU.
+
+> The sections below are the manual / paid-pod reference (RunPod/Vast/Lambda) — same training, more control.
+
 ## 1. Choose the machine
 Any machine with an NVIDIA GPU of ≥16 GB of VRAM (RTX 4090, A10, L4, A100…):
 - **RunPod** / **Vast.ai** — on-demand pod, ~US$0.3–1.5/h. Recommended (full control, SSH).

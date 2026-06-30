@@ -1,0 +1,43 @@
+INSPECAO DE CADEIAS DE ISOLADORES — aplicativo de mesa
+======================================================
+
+COMO USAR
+1. Descompacte esta pasta INTEIRA em qualquer lugar (ex.: Area de Trabalho ou Documentos).
+   Mantenha todos os arquivos juntos — nao mova ou copie so o .exe.
+2. De dois cliques em "InsulatorInspection.exe".
+3. No primeiro abrir, aguarde ~15 a 20 segundos (carregando os modelos de IA).
+   A janela do aplicativo abre sozinha. Nao precisa de navegador, login nem internet.
+
+PRIMEIRA EXECUCAO (aviso do Windows)
+- Se aparecer "O Windows protegeu o seu PC" (SmartScreen), clique em
+  "Mais informacoes" e depois em "Executar assim mesmo". Acontece so uma vez,
+  por ser um app proprio (sem assinatura digital). Nao e virus.
+
+O QUE ELE FAZ
+- Voce arrasta uma foto (ou varias fotos / uma pasta) e clica em "Analyze".
+- Ele localiza os isoladores e marca em VERMELHO os com defeito
+  (cap faltando / disco faltando), mostrando a foto anotada e uma tabela.
+- As fotos anotadas e a planilha (CSV) ficam na pasta "runs", criada ao lado do programa.
+
+O QUE DETECTAR
+- No painel da esquerda, em "Detect:", escolha o que rastrear:
+  - Insulators (ligado por padrao): cap / disco faltando nos isoladores.
+  - Rust: ferrugem nas ferragens metalicas.
+  - Os dois ligados = detecta ambos; nenhum ligado = aparece um aviso pedindo para habilitar um.
+
+REQUISITOS
+- Windows 10 ou 11, 64 bits.
+- Placa NVIDIA com driver atualizado (a analise roda na GPU, bem mais rapido).
+  Sem GPU compativel, o programa ainda funciona, porem mais devagar.
+- NAO precisa instalar Python nem nada: esta tudo embutido na pasta.
+
+DICAS
+- De preferencia descompacte numa pasta sua (Area de Trabalho, Documentos),
+  evite "C:\Arquivos de Programas" para o app poder gravar a pasta "runs".
+- Fechar a janela encerra o aplicativo.
+
+SE DER ALGUM PROBLEMA
+- A cada execucao e criado um arquivo "app.log" ao lado do programa.
+  Envie esse arquivo para o suporte para ajudar no diagnostico.
+
+Tamanho em disco: ~4 GB (modelos de IA + bibliotecas + CUDA).

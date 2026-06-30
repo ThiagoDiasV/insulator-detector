@@ -3,7 +3,7 @@
 Trains ONLY on `train/good` crops; uses `test/good` + `test/<defect>` for scoring.
 Main metric: image-level AUROC. Generates localization heatmaps (useful to the inspector).
 
-⚠️ MEMORY: PatchCore collects the embeddings of ALL "good" images before subsampling
+MEMORY: PatchCore collects the embeddings of ALL "good" images before subsampling
 (coreset). On a 16 GB Mac, running this over ~2,400 images blows up the RAM and freezes the system
 (watchdog panic). That is why `--max-train` limits the number of "good" images — PatchCore needs
 only a few hundred normal samples. Conservative default: 400.
@@ -64,7 +64,7 @@ def build_model(name: str, backbone: str | None, coreset: float, imagenet_dir):
 
     # visualizer=False: do not keep each test image's heatmap in RAM (blows past 16 GB).
     if name == "patchcore":
-        # ⚠️ PatchCore holds all patch embeddings + greedy coreset -> heavy on RAM.
+        # PatchCore holds all patch embeddings + greedy coreset -> heavy on RAM.
         # On a 16 GB Mac use a low cap (--max-train ~100) and low coreset; ideally run in the cloud.
         return Patchcore(backbone=backbone or "wide_resnet50_2", layers=("layer2", "layer3"),
                          coreset_sampling_ratio=coreset, visualizer=False)
