@@ -24,6 +24,10 @@ O QUE DETECTAR
   - Insulators (ligado por padrao): cap / disco faltando nos isoladores.
   - Rust: ferrugem nas ferragens metalicas.
   - Os dois ligados = detecta ambos; nenhum ligado = aparece um aviso pedindo para habilitar um.
+- Conferencia precisa de UMA ferragem (opcional): na secao "Rust" (precise check
+  of one fitting), carregue a foto, recorte BEM rente a peca (clamp, shackle,
+  vari-grip, suspensao) e clique em "Check this crop for rust" para um veredito
+  detalhado com a confianca por classificador.
 
 REQUISITOS
 - Windows 10 ou 11, 64 bits.
