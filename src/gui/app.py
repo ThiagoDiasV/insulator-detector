@@ -51,7 +51,7 @@ RUST_TILE_MAXSIDE = int(os.environ.get("RUST_TILE_MAXSIDE", "8192"))
 # on the full photo, in parallel with the 18-class insulator detector (which it never touches). The
 # detection IS the verdict (no downstream classifier). RUST_DET_CONF is the UI "Rust sensitivity" slider.
 RUST_DETECTOR_CLASS = "rust"
-RUST_DET_CONF = float(os.environ.get("RUST_DET_CONF", "0.25"))
+RUST_DET_CONF = float(os.environ.get("RUST_DET_CONF", "0.5"))   # v2 detector: confianca comprimida -> deploy ~0.5 (abaixo disso e ruidoso)
 
 
 def _best_device() -> str:
@@ -816,7 +816,7 @@ def build_ui():
                             alarm_msg = gr.Markdown()
                             rustconf = gr.Slider(0.05, 0.90, value=RUST_DET_CONF, step=0.05,
                                                  label="🟠 Rust sensitivity",
-                                                 info="Lower catches more rust (more false alarms). Deploy: 0.25")
+                                                 info="Lower catches more rust (more false alarms). Deploy: 0.5")
                             rustconf_msg = gr.Markdown()
                             reload_btn = gr.Button("♻️ Reload model")
                             status = gr.Markdown(judges_status())
