@@ -47,6 +47,12 @@ RUST_TILE = int(os.environ.get("RUST_TILE", "1280"))
 RUST_TILE_CONF = float(os.environ.get("RUST_TILE_CONF", "0.10"))
 RUST_TILE_MAXSIDE = int(os.environ.get("RUST_TILE_MAXSIDE", "8192"))
 
+# DEDICATED rust DETECTOR (yolo11s, single class "rust") — a SECOND model that localizes rust directly
+# on the full photo, in parallel with the 18-class insulator detector (which it never touches). The
+# detection IS the verdict (no downstream classifier). RUST_DET_CONF is the UI "Rust sensitivity" slider.
+RUST_DETECTOR_CLASS = "rust"
+RUST_DET_CONF = float(os.environ.get("RUST_DET_CONF", "0.25"))
+
 
 def _best_device() -> str:
     """Detection default: GPU if present (tiled detection is ~14 passes/photo — too slow on CPU)."""
@@ -85,12 +91,17 @@ RUST_CLASSES = {"vari-grip", "yoke suspension", "lightning rod suspension",
 
 
 def _classes_for_toggles(insulators: bool, rust: bool) -> set:
-    """Map the two UI toggles to the set of detector classes to analyze (union when both on)."""
+    """Map the two UI toggles to the set of detector classes to analyze (union when both on).
+
+    Rust ON pulls in BOTH the legacy hardware classes (RUST_CLASSES, judged by their rust classifier)
+    AND the sentinel RUST_DETECTOR_CLASS ("rust"), which switches on the dedicated rust detector overlay.
+    """
     classes = set()
     if insulators:
         classes |= INSULATOR_CLASSES
     if rust:
         classes |= RUST_CLASSES
+        classes.add(RUST_DETECTOR_CLASS)
     return classes
 
 # Missing-cap classifier models, for --model (A/B). 'current' = the active best.pt.
@@ -109,6 +120,7 @@ GLASS_MODELS = {
 COLOR_DEFECT = (220, 40, 40)   # red: defect
 COLOR_OK = (40, 175, 75)       # green: no defect
 COLOR_NONE = (140, 140, 140)   # gray: located / not checked
+COLOR_RUST = (230, 120, 20)    # orange: rust (dedicated detector) — visually distinct from red defect
 
 # Engineer feedback (defects the model MISSED) -> collected for retraining
 FEEDBACK_CSV = RUNS_DIR / "feedback.csv"
@@ -153,6 +165,18 @@ def resolve_detector_weights() -> Path | None:
     if packaged.exists():
         return packaged
     cands = sorted(RUNS_DIR.glob("detector/*/weights/best.pt"), key=lambda p: p.stat().st_mtime)
+    return cands[-1] if cands else None
+
+
+def resolve_rust_detector_weights() -> Path | None:
+    """Dedicated rust detector: RUST_DETECTOR_WEIGHTS if set, else models/rust_detector.pt, else newest run."""
+    env = os.environ.get("RUST_DETECTOR_WEIGHTS")
+    if env and Path(env).exists():
+        return Path(env)
+    packaged = MODELS_DIR / "rust_detector.pt"      # versioned production copy (Git LFS); preferred over runs/
+    if packaged.exists():
+        return packaged
+    cands = sorted(RUNS_DIR.glob("rust*/**/weights/best.pt"), key=lambda p: p.stat().st_mtime)
     return cands[-1] if cands else None
 
 
@@ -226,9 +250,13 @@ class Detector:
 
 # Global state (loaded once)
 _WEIGHTS = resolve_detector_weights()
+_RUST_WEIGHTS = resolve_rust_detector_weights()
 # info-only commands (--help/--list-models) don't need the detector -> fast response
 _CLI_INFO = any(a in ("--list-models", "--help", "-h") for a in sys.argv)
 DET: Detector | None = None if _CLI_INFO else (Detector(_WEIGHTS, DET_DEVICE) if _WEIGHTS else None)
+# Second, independent model for rust. None if its weight isn't installed -> the rust overlay silently
+# no-ops and the insulator pipeline is unaffected.
+RUST_DET: Detector | None = None if _CLI_INFO else (Detector(_RUST_WEIGHTS, DET_DEVICE) if _RUST_WEIGHTS else None)
 JUDGES = Judges(dev=DEVICE)
 
 
@@ -264,6 +292,8 @@ def _p_defect(det: dict) -> float:
 def user_status(det: dict) -> tuple[tuple[int, int, int], str, bool]:
     """Plain-language status -> (color, text, is_problem). Recall-favoring: alarms at p_defect >= ALARM_THRESHOLD."""
     j = det.get("judge")
+    if j == "rust":                        # dedicated rust detector: the detection itself IS the finding
+        return COLOR_RUST, f"RUST ({det.get('det_conf', 0.0):.0%})", True
     if j == "classifier":
         if det.get("status"):
             return COLOR_NONE, "not checked", False
@@ -284,6 +314,8 @@ def user_status(det: dict) -> tuple[tuple[int, int, int], str, bool]:
 
 def _row_status(det: dict) -> str:
     _, st, problem = user_status(det)
+    if det.get("judge") == "rust":
+        return "🟠 " + st
     if problem:
         return "🔴 " + st
     if st == "OK":
@@ -417,6 +449,23 @@ def _judge_component(cls, xy, img, W, H):
     return JUDGES.judge(cls, img.crop(tuple(_pad_box(xy, W, H, _BASE_PAD))))
 
 
+def _detect_rust(src: Image.Image, pil: Image.Image, W: int, H: int) -> list[dict]:
+    """Dedicated rust DETECTOR overlay: run the second model on the full photo (+ full-res tiles for the
+    tiny fittings) and return rust det dicts in analysis-canvas coords. The detection IS the verdict —
+    no classifier. Returns [] when the rust weight isn't installed (RUST_DET is None)."""
+    if RUST_DET is None:
+        return []
+    conf = RUST_DET_CONF
+    raw = RUST_DET.detect(pil, conf)
+    if DET_TILED:                                   # rust is tiny in wide shots -> aggressive full-res tiles
+        raw += RUST_DET.tile_detect(src, (W, H), max(0.05, conf * 0.6), {RUST_DETECTOR_CLASS},
+                                    tile=RUST_TILE, maxside=RUST_TILE_MAXSIDE, imgsz=RUST_TILE)
+    merged = _merge_same_class(raw)
+    merged = [m for m in merged if m[0] == RUST_DETECTOR_CLASS and m[1] >= conf]
+    return [{"component": RUST_DETECTOR_CLASS, "det_conf": c, "bbox": [round(v, 1) for v in xy],
+             "judge": "rust"} for _, c, xy in merged]
+
+
 def analyze(image: Image.Image | None, conf: float = CONF_DEFAULT, classes: set | None = None):
     """Core GUI function. Returns (annotated image, table rows, summary).
 
@@ -444,7 +493,10 @@ def analyze(image: Image.Image | None, conf: float = CONF_DEFAULT, classes: set 
             merged = [m for m in merged if m[0] in active]
         merged = [m for m in merged if m[1] >= CLASS_MIN_CONF.get(m[0], 0.0)]  # per-class conf floor (polymer precision)
 
-        if not merged:
+        # dedicated rust detector overlay — independent of insulator detection (runs even with no insulator)
+        rust_dets = _detect_rust(src, pil, W, H) if RUST_DETECTOR_CLASS in active else []
+
+        if not merged and not rust_dets:
             # the detector located no component -> does NOT invent a defect on the whole image
             # (it used to false-alarm on landscape/distant tower, e.g. DJI_0566). Reports honestly.
             summary = ("## ⚠️ No insulator clearly located\n"
@@ -463,10 +515,19 @@ def analyze(image: Image.Image | None, conf: float = CONF_DEFAULT, classes: set 
             dets.append(det)
             n_def += user_status(det)[2]
             rows.append([comp_label(cls), _row_status(det), f"{conf_:.0%}"])
+        for rd in rust_dets:                          # append the rust overlay (orange), counted separately
+            dets.append(rd)
+            rows.append([comp_label(RUST_DETECTOR_CLASS), _row_status(rd), f"{rd['det_conf']:.0%}"])
         annotated = draw(pil, dets)
-        if n_def:
-            summary = (f"## 🔴 {n_def} defect(s) found\n"
-                       f"across {len(dets)} component(s) analyzed. See the items in **red**.")
+        n_rust = len(rust_dets)
+        if n_def or n_rust:
+            bits = []
+            if n_def:
+                bits.append(f"🔴 {n_def} insulator defect(s)")
+            if n_rust:
+                bits.append(f"🟠 {n_rust} rust spot(s)")
+            summary = (f"## {' · '.join(bits)} found\n"
+                       f"across {len(dets)} component(s) analyzed. Red = defect · Orange = rust.")
         else:
             summary = (f"## ✅ No defects found\n"
                        f"{len(dets)} component(s) analyzed — all OK.")
@@ -477,9 +538,11 @@ def analyze(image: Image.Image | None, conf: float = CONF_DEFAULT, classes: set 
 
 
 def reload_model():
-    global _WEIGHTS, DET
+    global _WEIGHTS, DET, _RUST_WEIGHTS, RUST_DET
     _WEIGHTS = resolve_detector_weights()
     DET = Detector(_WEIGHTS, DET_DEVICE) if _WEIGHTS else None
+    _RUST_WEIGHTS = resolve_rust_detector_weights()
+    RUST_DET = Detector(_RUST_WEIGHTS, DET_DEVICE) if _RUST_WEIGHTS else None
     return judges_status()
 
 
@@ -528,7 +591,8 @@ def analyze_batch(files, folder: str = "", conf: float = CONF_DEFAULT, classes: 
                 # NOTE: do NOT pre-downscale — analyze() shrinks its own canvas to 2560 but tiles the
                 # FULL-RES source; pre-shrinking here would cripple tiled recovery of small-in-frame chains.
                 annotated, rows, _ = analyze(img, conf, classes)
-                defects = [f"{r[0]}: {r[1].replace('🔴 DEFECT: ', '')}" for r in rows if "🔴" in str(r[1])]
+                defects = [f"{r[0]}: {r[1].replace('🔴 DEFECT: ', '').replace('🟠 ', '')}"
+                           for r in rows if ("🔴" in str(r[1]) or "🟠" in str(r[1]))]
                 outp = out_dir / f"{i:05d}_{Path(name).stem}.jpg"   # saves the ANNOTATED photo
                 (annotated if annotated is not None else img).convert("RGB").save(outp, quality=85)
                 if defects:
@@ -702,6 +766,12 @@ def set_alarm(v):
     return f"Alarm threshold = **{ALARM_THRESHOLD:.2f}** (lower = catch more defects, more false positives)"
 
 
+def set_rust_conf(v):
+    global RUST_DET_CONF
+    RUST_DET_CONF = float(v)
+    return f"Rust sensitivity = **{RUST_DET_CONF:.2f}** (lower = catch more rust, more false positives)"
+
+
 def build_ui():
     import gradio as gr
 
@@ -744,6 +814,10 @@ def build_ui():
                                               label="Defect alarm threshold",
                                               info="Lower catches more defects (more false alarms). Deploy: 0.15")
                             alarm_msg = gr.Markdown()
+                            rustconf = gr.Slider(0.05, 0.90, value=RUST_DET_CONF, step=0.05,
+                                                 label="🟠 Rust sensitivity",
+                                                 info="Lower catches more rust (more false alarms). Deploy: 0.25")
+                            rustconf_msg = gr.Markdown()
                             reload_btn = gr.Button("♻️ Reload model")
                             status = gr.Markdown(judges_status())
 
@@ -800,6 +874,7 @@ def build_ui():
                 ri_btn.click(inspect_rust, inputs=ri_img, outputs=ri_out)
                 reload_btn.click(reload_model, outputs=status)
                 alarm.change(set_alarm, inputs=alarm, outputs=alarm_msg)
+                rustconf.change(set_rust_conf, inputs=rustconf, outputs=rustconf_msg)
                 fb_save.click(save_feedback, inputs=[fb_img, fb_type, fb_note], outputs=fb_msg)
 
             # The Review tab is for the engineer's own labeling — hidden in the shipped exe.

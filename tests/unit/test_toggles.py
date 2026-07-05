@@ -9,13 +9,24 @@ def test_only_insulators(app_module):
 
 
 def test_only_rust(app_module):
-    assert app_module._classes_for_toggles(False, True) == app_module.RUST_CLASSES
+    # rust ON = the legacy hardware classes PLUS the dedicated rust-detector sentinel ("rust")
+    assert app_module._classes_for_toggles(False, True) == (
+        app_module.RUST_CLASSES | {app_module.RUST_DETECTOR_CLASS})
 
 
 def test_both_toggles_is_the_union(app_module):
     got = app_module._classes_for_toggles(True, True)
-    assert got == app_module.INSULATOR_CLASSES | app_module.RUST_CLASSES
-    assert "glass insulator" in got and "vari-grip" in got
+    assert got == (app_module.INSULATOR_CLASSES | app_module.RUST_CLASSES
+                   | {app_module.RUST_DETECTOR_CLASS})
+    assert "glass insulator" in got and "vari-grip" in got and "rust" in got
+
+
+def test_rust_sentinel_is_not_a_routed_class(app_module):
+    """The dedicated-detector sentinel must NOT be a routed detector class — it is judged by the
+    detection itself, not by ROUTING (which has no 'rust' entry)."""
+    from src.pipeline.routing import judge_for
+    assert app_module.RUST_DETECTOR_CLASS not in app_module.RUST_CLASSES
+    assert judge_for(app_module.RUST_DETECTOR_CLASS).kind == "none"
 
 
 def test_neither_toggle_is_empty(app_module):
