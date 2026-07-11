@@ -335,6 +335,12 @@ def _font(size: int) -> ImageFont.ImageFont:
     return ImageFont.load_default()
 
 
+def _label_x(x1: float, tw: int, w: int) -> int:
+    """Left-x for a label so the WHOLE label stays inside the image [0, w] — a box near the right edge
+    would otherwise draw its text off-canvas (e.g. '... — DEFECT: rust (85%)' cut off)."""
+    return int(max(0, min(x1, w - tw - 6)))
+
+
 def draw(image: Image.Image, dets: list[dict]) -> Image.Image:
     img = image.convert("RGB").copy()
     d = ImageDraw.Draw(img)
@@ -349,8 +355,9 @@ def draw(image: Image.Image, dets: list[dict]) -> Image.Image:
         tb = d.textbbox((0, 0), label, font=font)
         tw, th = tb[2] - tb[0], tb[3] - tb[1]
         ty = max(0, y1 - th - 5)
-        d.rectangle([x1, ty, min(w, x1 + tw + 6), ty + th + 5], fill=color)
-        d.text((x1 + 3, ty + 1), label, fill=(255, 255, 255), font=font)
+        tx = _label_x(x1, tw, w)          # keep the whole label inside the image (no cut-off at edges)
+        d.rectangle([tx, ty, tx + tw + 6, ty + th + 5], fill=color)
+        d.text((tx + 3, ty + 1), label, fill=(255, 255, 255), font=font)
     return img
 
 
