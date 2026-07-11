@@ -52,6 +52,7 @@ RUST_TILE_MAXSIDE = int(os.environ.get("RUST_TILE_MAXSIDE", "8192"))
 # detection IS the verdict (no downstream classifier). RUST_DET_CONF is the UI "Rust sensitivity" slider.
 RUST_DETECTOR_CLASS = "rust"
 RUST_DET_CONF = float(os.environ.get("RUST_DET_CONF", "0.5"))   # v2 detector: confianca comprimida -> deploy ~0.5 (abaixo disso e ruidoso)
+ONLY_DEFECTS = os.environ.get("ONLY_DEFECTS", "1") != "0"       # so mostrar defeito + ferrugem; esconder componentes OK/localizados
 
 
 def _best_device() -> str:
@@ -466,6 +467,12 @@ def _detect_rust(src: Image.Image, pil: Image.Image, W: int, H: int) -> list[dic
              "judge": "rust"} for _, c, xy in merged]
 
 
+def _visible_dets(dets: list[dict], only_defects: bool) -> list[dict]:
+    """When only_defects is on, keep only the PROBLEMS (insulator defect or rust) — hides the OK/located
+    components so the annotated image + table show just what needs attention."""
+    return [d for d in dets if user_status(d)[2]] if only_defects else list(dets)
+
+
 def analyze(image: Image.Image | None, conf: float = CONF_DEFAULT, classes: set | None = None):
     """Core GUI function. Returns (annotated image, table rows, summary).
 
@@ -505,7 +512,7 @@ def analyze(image: Image.Image | None, conf: float = CONF_DEFAULT, classes: set 
                        "💡 Tip: frame the **insulator string** closer.")
             return pil, [], summary
 
-        dets, rows, n_def = [], [], 0
+        dets, n_def = [], 0
         for cls, conf_, xy in merged:
             try:
                 verdict = _judge_component(cls, xy, pil, W, H)
@@ -514,12 +521,12 @@ def analyze(image: Image.Image | None, conf: float = CONF_DEFAULT, classes: set 
             det = {"component": cls, "det_conf": conf_, "bbox": [round(v, 1) for v in xy], **verdict}
             dets.append(det)
             n_def += user_status(det)[2]
-            rows.append([comp_label(cls), _row_status(det), f"{conf_:.0%}"])
-        for rd in rust_dets:                          # append the rust overlay (orange), counted separately
-            dets.append(rd)
-            rows.append([comp_label(RUST_DETECTOR_CLASS), _row_status(rd), f"{rd['det_conf']:.0%}"])
-        annotated = draw(pil, dets)
+        dets.extend(rust_dets)                        # rust overlay (orange)
         n_rust = len(rust_dets)
+        # ONLY_DEFECTS: draw/report just the problems (defect + rust); hide OK/located components
+        show = _visible_dets(dets, ONLY_DEFECTS)
+        rows = [[comp_label(d["component"]), _row_status(d), f"{d.get('det_conf', 0):.0%}"] for d in show]
+        annotated = draw(pil, show)
         if n_def or n_rust:
             bits = []
             if n_def:
@@ -772,6 +779,12 @@ def set_rust_conf(v):
     return f"Rust sensitivity = **{RUST_DET_CONF:.2f}** (lower = catch more rust, more false positives)"
 
 
+def set_only_defects(v):
+    global ONLY_DEFECTS
+    ONLY_DEFECTS = bool(v)
+    return f"Show only defects = **{'on' if ONLY_DEFECTS else 'off'}** (on = hide OK/normal components)"
+
+
 def build_ui():
     import gradio as gr
 
@@ -818,6 +831,9 @@ def build_ui():
                                                  label="🟠 Rust sensitivity",
                                                  info="Lower catches more rust (more false alarms). Deploy: 0.5")
                             rustconf_msg = gr.Markdown()
+                            onlydef = gr.Checkbox(value=ONLY_DEFECTS,
+                                                  label="🔴 Só defeitos (esconder componentes OK / normais)")
+                            onlydef_msg = gr.Markdown()
                             reload_btn = gr.Button("♻️ Reload model")
                             status = gr.Markdown(judges_status())
 
@@ -875,6 +891,7 @@ def build_ui():
                 reload_btn.click(reload_model, outputs=status)
                 alarm.change(set_alarm, inputs=alarm, outputs=alarm_msg)
                 rustconf.change(set_rust_conf, inputs=rustconf, outputs=rustconf_msg)
+                onlydef.change(set_only_defects, inputs=onlydef, outputs=onlydef_msg)
                 fb_save.click(save_feedback, inputs=[fb_img, fb_type, fb_note], outputs=fb_msg)
 
             # The Review tab is for the engineer's own labeling — hidden in the shipped exe.
